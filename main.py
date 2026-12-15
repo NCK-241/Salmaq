@@ -1,0 +1,241 @@
+import os, secrets, jwt
+from datetime import datetime, timezone
+from fastapi import FastAPI, Request, Depends, HTTPException, Query, Response
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from fastapi.openapi.docs import get_swagger_ui_html
+import swagger_ui
+swagger_ui_path=os.path.join(os.path.dirname(swagger_ui.__file__),"static")
+from sqlalchemy.exc import IntegrityError
+from db import *
+from schemas import *
+
+init()
+app = FastAPI(title="Salmaq", docs_url=None)
+app.mount("/static", StaticFiles(directory="static"))
+app.mount("/swagger", StaticFiles(directory=swagger_ui_path))
+templates = Jinja2Templates(directory="templates")
+key = os.getenv("JWT_KEY") or secrets.token_hex(32)
+oauth = OAuth2PasswordBearer(tokenUrl="/token",auto_error=False)
+
+@app.get("/docs",include_in_schema=False)
+def docs():
+    return get_swagger_ui_html(openapi_url="/openapi.json",title="Salmaq API",
+        swagger_js_url="/swagger/swagger-ui-bundle.js",
+        swagger_css_url="/swagger/swagger-ui.css")
+
+@app.middleware("http")
+async def privacy(request: Request, call_next):
+    if request.method != "GET" and request.headers.get("sec-fetch-site") == "cross-site":
+        return Response(status_code=403)
+    response = await call_next(request)
+    response.headers["Cache-Control"]="no-store"
+    response.headers["X-Frame-Options"]="DENY"
+    return response
+
+def session():
+    with Session() as s:
+        yield s
+
+db = Depends(session)
+
+def save(s):
+    try:
+        s.commit()
+    except IntegrityError:
+        s.rollback()
+        raise HTTPException(409,"Жазба қайталанады немесе басқа кестемен байланысқан")
+
+def optional(request: Request, token=Depends(oauth), s=db):
+    try:
+        data = jwt.decode(token or request.cookies.get("access",""),key,algorithms=["HS256"])
+        return s.get(User,int(data["sub"]))
+    except jwt.InvalidTokenError:
+        return None
+
+def current(u=Depends(optional)):
+    if not u:
+        raise HTTPException(401,"Жүйеге кіріңіз")
+    return u
+
+auth = Depends(current)
+
+def admin(u=auth):
+    if not u.admin:
+        raise HTTPException(403,"Әкімші құқығы қажет")
+    return u
+
+@app.post("/api/register",status_code=201)
+def register(data:Register,s=db):
+    if not data.name.strip() or not data.password.strip():
+        raise HTTPException(422,"Бос жолға рұқсат жоқ")
+    if len(data.password.encode())>72:
+        raise HTTPException(422,"Құпиясөз 72 байттан аспауы керек")
+    s.add(User(**data.model_dump(exclude={"password","login"}),
+               login=data.login.lower(),password=bcrypt.hash(data.password)))
+    save(s)
+    return {"ok":True}
+
+@app.post("/token")
+def login(response:Response, form=Depends(OAuth2PasswordRequestForm),s=db):
+    u=s.scalar(select(User).where(User.login==form.username.strip().lower()))
+    if not u or len(form.password.encode())>72 or not bcrypt.verify(form.password,u.password):
+        raise HTTPException(401,"Логин немесе құпиясөз қате")
+    expiry=datetime.now(timezone.utc)+timedelta(hours=2)
+    token=jwt.encode({"sub":str(u.id),"exp":expiry},key,algorithm="HS256")
+    response.set_cookie("access",token,httponly=True,samesite="strict",max_age=7200)
+    return {"access_token":token,"token_type":"bearer"}
+
+@app.post("/logout")
+def logout(response:Response):
+    response.delete_cookie("access")
+    return {"ok":True}
+
+@app.put("/api/profile")
+def profile(data:Profile,u=auth,s=db):
+    u.name,u.age,u.height=data.name,data.age,data.height
+    save(s)
+    return data
+
+def readings(s,u,start=None,end=None):
+    q=select(Reading).where(Reading.user_id==u.id)
+    if start and end and start>end:
+        raise HTTPException(422,"Күндер реті қате")
+    if start:
+        q=q.where(Reading.day>=str(start))
+    if end:
+        q=q.where(Reading.day<=str(end))
+    return s.scalars(q.order_by(Reading.day.desc())).all()
+
+@app.get("/api/readings",response_model=list[ReadingRead])
+def history(start:date|None=None,end:date|None=None,u=auth,s=db):
+    return readings(s,u,start,end)
+
+def owned(s,u,rid):
+    row=s.scalar(select(Reading).where(
+        Reading.id==rid, Reading.user_id==u.id))
+    if not row:
+        raise HTTPException(404,"Өлшем табылмады")
+    return row
+
+def write(s,row,data):
+    for field,value in data.model_dump(mode="json").items():
+        setattr(row,field,value)
+    s.add(row)
+    save(s)
+    return row
+
+@app.post("/api/readings",response_model=ReadingRead,status_code=201)
+def create(data:ReadingCreate,u=auth,s=db):
+    return write(s,Reading(user_id=u.id,height=u.height),data)
+
+@app.put("/api/readings/{rid}",response_model=ReadingRead)
+def edit(rid:int,data:ReadingCreate,u=auth,s=db):
+    return write(s,owned(s,u,rid),data)
+
+@app.delete("/api/readings/{rid}")
+def remove(rid:int,u=auth,s=db):
+    s.delete(owned(s,u,rid))
+    save(s)
+    return {"ok":True}
+
+def find(s,model,pk):
+    row=s.get(model,pk)
+    if not row:
+        raise HTTPException(404,"Табылмады")
+    return row
+
+@app.put("/api/cart/{pid}")
+def cart(pid:int,data:Quantity,u=auth,s=db):
+    find(s,Product,pid)
+    row=s.get(Cart,(u.id,pid))
+    if data.qty:
+        s.merge(Cart(user_id=u.id,product_id=pid,qty=data.qty))
+    elif row:
+        s.delete(row)
+    save(s)
+    return data
+
+def basket(s,u):
+    return s.execute(select(Cart,Product).join(Product).where(Cart.user_id==u.id)).all()
+
+@app.post("/api/orders",status_code=201)
+def checkout(u=auth,s=db):
+    rows=basket(s,u)
+    if not rows:
+        raise HTTPException(409,"Себет бос")
+    total=sum(c.qty*p.price for c,p in rows)
+    items=", ".join(f"{p.name} × {c.qty}" for c,p in rows)
+    s.add(Order(user_id=u.id,day=str(date.today()),items=items,total=total))
+    for c,p in rows:
+        s.delete(c)
+    save(s)
+    return {"total":total}
+
+@app.post("/api/categories")
+def category(data:CategoryData,s=db,u=Depends(admin)):
+    return write(s,Category(),data)
+
+@app.put("/api/categories/{pk}")
+def change_category(pk:int,data:CategoryData,s=db,u=Depends(admin)):
+    return write(s,find(s,Category,pk),data)
+
+@app.post("/api/products")
+def product(data:ProductData,s=db,u=Depends(admin)):
+    return write(s,Product(),data)
+
+@app.put("/api/products/{pk}")
+def change_product(pk:int,data:ProductData,s=db,u=Depends(admin)):
+    return write(s,find(s,Product,pk),data)
+
+@app.delete("/api/products/{pk}")
+def delete_product(pk:int,s=db,u=Depends(admin)):
+    s.delete(find(s,Product,pk))
+    save(s)
+    return {"ok":True}
+
+@app.delete("/api/categories/{pk}")
+def delete_category(pk:int,s=db,u=Depends(admin)):
+    s.delete(find(s,Category,pk))
+    save(s)
+    return {"ok":True}
+
+pages={"":"Басты бет","login":"Кіру","register":"Тіркелу","dashboard":"Жеке кабинет",
+       "profile":"Жеке деректер","measure":"Өлшем енгізу","history":"Өлшемдер тарихы",
+       "charts":"Графиктер","shop":"Құралдар","cart":"Себет пен тапсырыстар","admin":"Басқару"}
+
+@app.get("/",include_in_schema=False)
+@app.get("/{page}",include_in_schema=False)
+def view(request:Request,page:str="",rid:int=0,start:date|None=None,end:date|None=None,
+         q:str="",cat:int=0,minimum:int=0,maximum:int=10**9,n:int=Query(1,ge=1),pid:int=0,
+         u=Depends(optional),s=db):
+    if page not in pages:
+        raise HTTPException(404)
+    if page not in ("","login","register") and not u:
+        return RedirectResponse("/login")
+    if page=="admin":
+        admin(u)
+    ctx=dict(page=page,title=pages[page],u=u,today=str(date.today()),error="")
+    if page in ("dashboard","charts","history"):
+        if start and end and start>end:
+            ctx.update(error="Күндер реті қате",rows=[])
+        else:
+            ctx["rows"]=readings(s,u,start,end)
+    if page=="measure":
+        ctx["row"]=owned(s,u,rid) if rid else None
+    if page in ("shop","admin"):
+        products=s.scalars(select(Product).order_by(Product.id)).all()
+        result=[p for p in products if q.casefold() in p.name.casefold()
+                and (not cat or p.category_id==cat) and minimum<=p.price<=maximum]
+        ctx.update(cats=s.scalars(select(Category)).all(),products=products if page=="admin"
+                   else result[(n-1)*4:n*4],n=n,more=len(result)>4*n,
+                   item=find(s,Product,pid) if pid else None)
+    if page=="cart":
+        rows=basket(s,u)
+        ctx.update(cart=rows,total=sum(c.qty*p.price for c,p in rows),
+            orders=s.scalars(select(Order).where(Order.user_id==u.id).order_by(Order.id.desc())).all())
+    return templates.TemplateResponse(request,"page.html",ctx)
+
+

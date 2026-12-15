@@ -1,0 +1,67 @@
+<!doctype html><html lang="kk"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{title}} · Salmaq</title><link rel="stylesheet" href="/static/style.css">
+<header><nav><a class="logo" href="/"><svg width="37" height="37" viewBox="0 0 40 40"><rect width="40" height="40" rx="13" fill="#08796f"/><path d="M5 21h8l4-11 6 20 4-9h8" stroke="white" fill="none" stroke-width="3"/></svg>Salmaq</a>
+{% for url,label in ([('dashboard','Шолу'),('history','Тарих'),('charts','Графиктер'),('shop','Құралдар'),('cart','Себет'),('profile','Профиль')] if u else [('login','Кіру'),('register','Тіркелу')]) %}
+<a class="{{'active' if page==url}}" href="/{{url}}">{{label}}</a>{% endfor %}
+{% if u %}{% if u.admin %}<a href="/admin">Басқару</a>{% endif %}<button class="lite" data-url="/logout" data-next="/">Шығу</button>{% endif %}</nav></header>
+<main>
+{% macro field(key,label,val='',type='text',opts='') %}<label>{{label}}<input name="{{key}}" type="{{type}}" value="{{val}}" required {{opts|safe}}></label>{% endmacro %}
+{% macro delbtn(url) %}<button type="button" class="danger" data-url="{{url}}" data-method="DELETE">Жою</button>{% endmacro %}
+{% set params=request.query_params %}
+{% if page=='' %}
+<section class="hero"><div><b>ЖЕКЕ ДЕНСАУЛЫҚ КҮНДЕЛІГІ</b><h1>Өзгерісті күн сайын бақылаңыз</h1><p>Салмақты, қан қысымын және тамыр соғысын бір жерге жазып, өзгерістерді графиктен көріңіз.</p>
+<a class="btn" href="{{'/dashboard' if u else '/register'}}">{{'Кабинетке өту' if u else 'Күнделік бастау'}} →</a></div>
+<svg viewBox="0 0 370 330" aria-label="Электронды таразы"><circle cx="185" cy="165" r="155" fill="#b4e6d7"/><g transform="rotate(-10 185 165)"><rect x="66" y="51" width="238" height="245" rx="48" fill="#16756c"/><rect x="66" y="42" width="238" height="245" rx="48" fill="white"/><rect x="132" y="70" width="106" height="49" rx="10" fill="#153e41"/><text x="149" y="102" fill="#adf5d6" font-size="25">67.4<tspan font-size="13"> kg</tspan></text><path d="M112 151v84M258 151v84" stroke="#ddedea" stroke-width="46" stroke-linecap="round"/><path d="M151 199h19l9-24 13 45 8-21h21" stroke="#078479" fill="none" stroke-width="5"/></g></svg></section>
+{% elif page in ['register','login','profile','measure'] %}
+{% set reg=page=='register' %}{% set m=page=='measure' %}
+<form class="panel form" data-url="{{('/api/readings/'+row.id|string if row else '/api/readings') if m else {'register':'/api/register','login':'/token','profile':'/api/profile'}[page]}}" data-method="{{'PUT' if row or page=='profile' else 'POST'}}" data-next="{{'/login' if reg else '/history' if m else '/dashboard'}}">
+<h1>{{'Өлшемді өзгерту' if row else title}}</h1>
+{% if m %}
+{{field('day','Күні',row.day if row else today,'date','max='+today)}}
+{{field('weight','Салмақ, кг',row.weight,'number','min=10 max=500 step=0.1')}}
+<div class="pair">{{field('high','Жоғарғы қысым, мм сын. бағ.',row.high,'number','min=30 max=350')}}{{field('low','Төменгі қысым, мм сын. бағ.',row.low,'number','min=10 max=250')}}</div>
+{{field('pulse','Тамыр соғысы, рет/мин',row.pulse,'number','min=10 max=300')}}
+<p>Бір күнге бір өлшем сақталады. Есепке алынатын бой — {{row.height if row else u.height}} см.</p>
+{% else %}
+{% if page!='profile' %}{{field('login' if reg else 'username','Логин (латын әріптері, сан, _)', '', 'text','pattern="[a-zA-Z0-9_]{3,30}"')}}{{field('password','Құпиясөз (8–64 таңба)','','password','minlength=8 maxlength=64')}}{% endif %}
+{% if page!='login' %}{{field('name','Аты',u.name if u and not reg else '')}}<div class="pair">{{field('height','Бойы, см',u.height if u and not reg else '','number','min=80 max=250 step=0.1')}}{{field('age','Жасы',u.age if u and not reg else '','number','min=18 max=120')}}</div><p>18 жастан бастап. Бойды өзгерту бұрынғы жазбаларға әсер етпейді.</p>{% endif %}{% endif %}
+<button>{{title if page in ['login','register'] else 'Сақтау'}}</button>
+{% if page=='login' %}<a href="/register">Жаңа тіркелгі ашу</a>{% endif %}</form>
+{% else %}
+<div class="line"><h1>{{'Сәлем, '+u.name+'!' if page=='dashboard' else title}}</h1>
+{% if rows is defined %}<a class="btn" href="/measure">＋ Өлшем қосу</a>{% endif %}</div>
+{% if page in ['history','charts'] %}<form class="line panel" id="dates"><label>Басталуы<input name="start" type="date" value="{{params.get('start','')}}"></label><label>Аяқталуы<input type="date" name="end" value="{{params.get('end','')}}"></label><button>Сүзу</button><a href="/{{page}}">Тазарту</a></form>{{error}}{% endif %}
+{% if rows is defined %}
+{% if not rows %}<section class="panel">Өлшем табылмады. Күнді тексеріңіз немесе өлшем қосыңыз.</section>
+{% else %}
+{% set r=rows[0] %}
+{% if page=='dashboard' %}<p>Соңғы өлшем · {{r.day}}</p><div class="grid">
+{% for name,val,unit in [('Салмақ',r.weight,'кг'),('Дене салмағының индексі',r.bmi,'кг/м²'),('Қан қысымы',r.high|string+'/'+r.low|string,'мм сын. бағ.'),('Тамыр соғысы',r.pulse,'рет/мин')] %}
+<section class="panel stat">{{name}}<div><strong>{{val}}</strong> {{unit}}</div></section>{% endfor %}</div>{% endif %}
+{% if page!='history' %}
+<section class="panel"><div class="line"><h2>Уақыт бойынша өзгеріс</h2><select id="metric" aria-label="Көрсеткіш"><option value="weight">Салмақ, кг</option><option value="pulse">Тамыр соғысы, рет/мин</option><option value="high">Жоғарғы қысым, мм сын. бағ.</option><option value="low">Төменгі қысым, мм сын. бағ.</option><option value="bmi">ДСИ, кг/м²</option></select></div><canvas></canvas></section>
+{% else %}
+<div class="panel scroll"><table><thead><tr>{% for t in ['Күні','Салмақ, кг','ДСИ','Қысым, мм сын. бағ.','Пульс, рет/мин','Әрекет'] %}<th>{{t}}</th>{% endfor %}</tr></thead>
+{% for x in rows %}<tr><td>{{x.day}}</td><td>{{x.weight}}</td><td>{{x.bmi}}</td><td>{{x.high}}/{{x.low}}</td><td>{{x.pulse}}</td><td><a href="/measure?rid={{x.id}}">Өзгерту</a> {{delbtn('/api/readings/'+x.id|string)}}</td></tr>{% endfor %}</table></div>
+{% endif %}{% endif %}
+<p>ДСИ — ересектерге арналған анықтамалық көрсеткіш. Ол бұлшықет пен май үлесін ажыратпайды және диагноз қоюға арналмаған.</p>
+{% elif page=='shop' %}
+<p>Оқу дүкені · Төлем алынбайды, тауар жеткізілмейді.</p>
+{% if item %}<section class="panel"><h2>{{item.name}}</h2><p>{{item.description}}</p><h2>{{item.price}} ₸</h2><form class="line" data-method="PUT" data-url="/api/cart/{{item.id}}" data-next="/cart">{{field('qty','Себеттегі саны',1,'number','min=1 max=99')}}<button>Себетке сақтау</button></form></section>
+{% else %}
+<form class="line panel" id="filter"><input placeholder="Атауы" name="q" value="{{params.get('q','')}}"><select name="cat"><option value="0">Барлық санат</option>{% for c in cats %}<option value="{{c.id}}" {{'selected' if params.get('cat')==c.id|string}}>{{c.name}}</option>{% endfor %}</select>
+{% for k,l in [('minimum','Ең төмен баға'),('maximum','Ең жоғары баға')] %}<input type="number" min="0" name="{{k}}" placeholder="{{l}}" value="{{params.get(k,'')}}">{% endfor %}<button>Іздеу</button></form>
+<div class="grid">{% for p in products %}<a class="panel" href="/shop?pid={{p.id}}">{{p.name}}<h2>{{p.price}} ₸ →</h2></a>{% else %}Тауар табылмады{% endfor %}</div>
+{% if n>1 %}<a href="{{request.url.include_query_params(n=n-1)}}">← Алдыңғы бет</a>{% endif %} {% if more %}<a href="{{request.url.include_query_params(n=n+1)}}">Келесі бет →</a>{% endif %}{% endif %}
+{% elif page=='cart' %}
+{% for c,p in cart %}<form class="line panel" data-url="/api/cart/{{p.id}}" data-method="PUT">{{p.name}} · {{p.price}} ₸ {{field('qty','Саны (0 — жою)',c.qty,'number','min=0 max=99')}}<button>Жаңарту</button></form>{% else %}Себет бос{% endfor %}
+{% if cart %}<button data-url="/api/orders">Оқу тапсырысын беру · {{total}} ₸</button>{% endif %}
+<h2>Тапсырыстар тарихы</h2>{% for o in orders %}<section class="panel">{{o.day}} · {{o.items}} · {{o.total}} ₸</section>{% else %}Тапсырыс жоқ{% endfor %}
+{% elif page=='admin' %}
+{% for path,label,items in [('categories','Санаттар',cats),('products','Тауарлар',products)] %}<h2>{{label}}</h2>
+{% for x in [none]+items %}{% set url='/api/'+path+('/'+x.id|string if x else '') %}
+<form class="line panel" data-method="{{'PUT' if x else 'POST'}}" data-url="{{url}}">{{field('name','Атауы',x.name)}}
+{% if path=='products' %}{{field('price','Бағасы',x.price,'number','min=1')}}{{field('description','Сипаттамасы',x.description)}}<select name="category_id" required>{% for c in cats %}<option value="{{c.id}}" {{'selected' if x.category_id==c.id}}>{{c.name}}</option>{% endfor %}</select>{% endif %}
+<button>{{'Сақтау' if x else 'Қосу'}}</button>{% if x %}{{delbtn(url)}}{% endif %}</form>{% endfor %}{% endfor %}
+{% endif %}{% endif %}
+</main><aside hidden role="alert"></aside><script src="/static/app.js"></script></html>
