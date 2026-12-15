@@ -226,14 +226,18 @@ def basket(s,u):
     return s.execute(select(Cart,Product).join(Product).where(Cart.user_id==u.id)).all()
 
 @app.post("/api/orders",status_code=201)
-def checkout(u=auth,s=db):
+def checkout(data:Delivery,u=auth,s=db):
     s.execute(text("BEGIN IMMEDIATE"))
     rows=basket(s,u)
     if not rows:
         raise HTTPException(409,"Себет бос")
     total=sum(c.qty*p.price for c,p in rows)
     items=", ".join(f"{p.name} × {c.qty}" for c,p in rows)
-    s.add(Order(user_id=u.id,day=str(date.today()),items=items,total=total))
+    if data.expected_total!=total:
+        raise HTTPException(409,"Сома өзгерді. Себетті қайта тексеріңіз.")
+    delivery=data.model_dump(exclude={"expected_total"})
+    s.add(Order(user_id=u.id,day=str(date.today()),items=items,
+                total=total,delivery=delivery))
     for c,p in rows:
         s.delete(c)
     save(s)
@@ -269,7 +273,7 @@ def delete_category(pk:int,s=db,u=Depends(admin)):
 
 pages={"":"Басты бет","login":"Кіру","register":"Тіркелу","dashboard":"Жеке кабинет",
        "profile":"Жеке деректер","measure":"Өлшем енгізу","history":"Өлшемдер тарихы",
-       "charts":"Графиктер","shop":"Құралдар","cart":"Себет пен тапсырыстар","admin":"Басқару"}
+       "charts":"Графиктер","shop":"Құралдар","cart":"Себет пен тапсырыстар","checkout":"Тапсырысты рәсімдеу","admin":"Басқару"}
 
 @app.get("/",include_in_schema=False)
 @app.get("/{page}",include_in_schema=False)
@@ -303,8 +307,10 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
         if pid:
             current_item=s.get(Cart,(u.id,pid))
             ctx["quantity"]=current_item.qty if current_item else 1
-    if page=="cart":
+    if page in ("cart","checkout"):
         rows=basket(s,u)
+        if page=="checkout" and not rows:
+            return RedirectResponse("/cart")
         ctx.update(cart=rows,total=sum(c.qty*p.price for c,p in rows),
             orders=s.scalars(select(Order).where(Order.user_id==u.id).order_by(Order.id.desc())).all())
     return templates.TemplateResponse(request,"page.html",ctx)

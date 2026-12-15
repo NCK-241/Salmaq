@@ -1,6 +1,6 @@
 import os
 from datetime import date, timedelta
-from sqlalchemy import (create_engine, event, Column, Integer, String,
+from sqlalchemy import (JSON, create_engine, event, Column, Integer, String,
                         Float, ForeignKey, UniqueConstraint, select)
 from sqlalchemy.orm import declarative_base, sessionmaker
 from passlib.hash import bcrypt
@@ -69,9 +69,16 @@ class Order(Base):
     day = Column(String, nullable=False)
     items = Column(String, nullable=False)
     total = Column(Integer, nullable=False)
+    delivery = Column(JSON, nullable=False, default=dict, server_default="{}")
 
 def init():
     Base.metadata.create_all(engine)
+    # Retain pre-delivery orders. An empty object denotes a legacy order.
+    with engine.begin() as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        fields = conn.exec_driver_sql("PRAGMA table_info(orders)")
+        if "delivery" not in {row[1] for row in fields}:
+            conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN delivery JSON NOT NULL DEFAULT '{}'")
     with Session.begin() as s:
         if any(s.scalar(select(t).limit(1)) is not None for t in Base.metadata.sorted_tables):
             return

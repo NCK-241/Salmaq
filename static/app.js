@@ -43,39 +43,118 @@ document.querySelectorAll('button[data-url]').forEach(b=>b.onclick=()=>send(b))
 document.querySelectorAll('form:not([data-url])').forEach(f=>f.onformdata=e=>{
   for(const [k,v] of [...e.formData])if(!v)e.formData.delete(k)
 })
+function scale(values,key){
+  const floorSpan={weight:10,bmi:5,pulse:40,high:40,low:40,pressure:60}[key]
+  const low=Math.min(...values),high=Math.max(...values)
+  const span=Math.max(floorSpan,(high-low)*1.35)
+  const stride=[1,2,2.5,5,10,15,20,25,40,50,100,200].find(n=>5*n>=span)||Math.ceil(span/5)
+  const min=Math.max(0,Math.round(((low+high)/2-2.5*stride)/stride)*stride)
+  return {min,max:min+5*stride,stride}
+}
 async function chart(){
-  const canvas=document.querySelector('canvas'),metric=document.querySelector('#metric')
+  const canvas=document.querySelector('canvas'), metric=document.querySelector('#metric')
   if(!canvas)return
   const res=await fetch('/api/readings'+location.search)
   if(!res.ok)return error('График жүктелмеді')
   const rows=(await res.json()).reverse()
   if(!rows.length){canvas.replaceWith('Өлшем табылмады');return}
   const dates=rows.map(r=>Date.parse(r.day))
+  const fmt=v=>Number(v.toFixed(1)).toLocaleString('kk-KZ')
+  const day=i=>rows[i].day.split('-').reverse().join('.')
+  const last=rows.length-1
+  let active=last
+  function x(i){
+    const ratio=last?(dates[i]-dates[0])/(dates[last]-dates[0]):0.5
+    return 48+(canvas.clientWidth-78)*ratio
+  }
   function draw(){
     const w=canvas.clientWidth,h=canvas.clientHeight,c=canvas.getContext('2d')
     canvas.width=w*2;canvas.height=h*2;c.scale(2,2)
-    const values=rows.map(r=>r[metric.value])
-    const min=Math.min(...values)-0.2,max=Math.max(...values)+0.2
-    const points=values.map((v,i)=>[48+(w-75)*(rows.length===1?0.5:(dates[i]-dates[0])/(dates.at(-1)-dates[0])),18+(h-60)*(max-v)/(max-min)])
-    c.font='13px Segoe UI';c.fillStyle='#466568'
-    for(let i=0;i<=4;i++){
-      const y=18+(h-60)*i/4
-      c.fillText((max-(max-min)*i/4).toFixed(1),1,y+4)
-      c.strokeStyle='#dfebeb';c.beginPath();c.moveTo(43,y);c.lineTo(w,y);c.stroke()
+    const key=metric.value
+    document.querySelector('#legend').hidden=key!=='pressure'
+    const keys=key==='pressure'?['high','low']:[key]
+    const values=rows.flatMap(r=>keys.map(k=>r[k]))
+    const {min,max,stride}=scale(values,key)
+    const y=v=>16+(h-54)*(max-v)/(max-min)
+    const unit=metric.selectedOptions[0].textContent.split(', ')[1]
+    const colors=['#106dcb','#8c54b2']
+    const delta=keys.map(k=>{
+      const diff=rows[last][k]-rows[0][k]
+      return (diff>0?'+':'')+fmt(diff)
+    }).join(' / ')
+    document.querySelector('#period').textContent=day(0)+(last?' — '+day(last):'')+' · '+rows.length+' өлшем'
+    document.querySelector('#change').textContent=last?'Кезеңдегі өзгеріс: '+delta+' '+unit:'Салыстыру үшін тағы бір өлшем керек'
+    document.querySelector('#value').textContent=day(active)+'   ·   '+keys.map((k,i)=>(keys.length===2?(i?'төменгі ':'жоғарғы '):'')+fmt(rows[active][k])).join(' / ')+' '+unit
+    document.querySelectorAll('.stat').forEach(b=>b.setAttribute('aria-pressed',b.dataset.key===key))
+    c.font='13px Segoe UI';c.fillStyle='#536980'
+    for(let i=0;i<=5;i++){
+      const v=max-i*stride
+      c.fillText(fmt(v),0,y(v)+4)
+      c.strokeStyle='#e3ebf2';c.beginPath();c.moveTo(44,y(v));c.lineTo(w-10,y(v));c.stroke()
     }
-    const fill=c.createLinearGradient(0,0,0,h)
-    fill.addColorStop(0,'#6bd6bb80');fill.addColorStop(1,'#6bd6bb05')
-    c.beginPath();points.forEach(([x,y])=>c.lineTo(x,y))
-    c.lineWidth=3;c.strokeStyle='#008778';c.stroke()
-    c.lineTo(points.at(-1)[0],h-42);c.lineTo(points[0][0],h-42);c.fillStyle=fill;c.fill()
-    let last=-100
-    points.forEach(([x,y],i)=>{
-      c.fillStyle='white';c.beginPath();c.arc(x,y,4,0,7);c.fill();c.stroke()
-      if(x-last>65){c.fillStyle='#466568';c.fillText(rows[i].day.slice(5).split('-').reverse().join('.'),x-17,h-12);last=x}
+    c.strokeStyle='#b1c3d7';c.setLineDash([4,5]);c.beginPath()
+    c.moveTo(x(active),16);c.lineTo(x(active),h-38);c.stroke();c.setLineDash([])
+    c.textAlign='center'
+    let prev=-100
+    rows.forEach((r,i)=>{
+      if(i===last||(x(i)-prev>62&&x(last)-x(i)>62)){
+        c.fillText(day(i).slice(0,5),x(i),h-10);prev=x(i)
+      }
+    })
+    keys.forEach((k,j)=>{
+      c.beginPath()
+      rows.forEach((r,i)=>c.lineTo(x(i),y(r[k])))
+      c.strokeStyle=colors[j];c.lineWidth=2.5;c.lineJoin='round';c.stroke()
+      rows.forEach((r,i)=>{
+        if(last>w/12&&i!==active)return
+        c.fillStyle=i===active?colors[j]:'white'
+        c.beginPath();c.arc(x(i),y(r[k]),i===active?5:3,0,Math.PI*2);c.fill();c.stroke()
+      })
     })
   }
+  canvas.onpointermove=canvas.onclick=e=>{
+    active=rows.reduce((best,r,i)=>Math.abs(x(i)-e.offsetX)<Math.abs(x(best)-e.offsetX)?i:best,0)
+    draw()
+  }
+  canvas.onkeydown=e=>{
+    if(['ArrowLeft','ArrowRight'].includes(e.key)){
+      e.preventDefault();active=Math.max(0,Math.min(last,active+(e.key==='ArrowRight'?1:-1)));draw()
+    }
+  }
+  document.querySelectorAll('.stat').forEach(b=>b.onclick=()=>{metric.value=b.dataset.key;draw()})
   metric.onchange=draw;window.onresize=draw;draw()
 }
+const delivery=document.querySelector('#delivery')
+if(delivery){
+  const entry=document.querySelector('#entry'),review=document.querySelector('#review')
+  const revise=()=>{review.hidden=true;entry.hidden=false;delivery.elements.recipient.focus()}
+  document.querySelector('#changeOrder').onclick=revise
+  delivery.onsubmit=e=>{
+    e.preventDefault()
+    if(!review.hidden){send(delivery);return}
+    const info=new FormData(delivery)
+    const list=review.querySelector('dl')
+    list.replaceChildren()
+    for(const [id,title] of Object.entries({recipient:'Алушы',phone:'Телефон',city:'Елді мекен',street:'Көше',house:'Үй',apartment:'Пәтер',slot:'Уақыт',note:'Ескерту'})){
+      const value=info.get(id).trim()
+      if((!['note','apartment'].includes(id)&&!value.length)||
+          (['recipient','city','street'].includes(id)&&value.length<2)||
+          (id==='phone'&&!/^\+?[0-9]{10,15}$/.test(value.replace(/[ ()-]/g,'')))){
+        delivery.elements[id].focus();error(title+' өрісін тексеріңіз');return
+      }
+      if(value){
+        const dt=document.createElement('dt'),dd=document.createElement('dd')
+        dt.textContent=title;dd.textContent=value;list.append(dt,dd)
+      }
+    }
+    entry.hidden=true;review.hidden=false;review.querySelector('button').focus()
+  }
+}
+document.querySelectorAll('.view-cart form input').forEach(el=>el.onchange=()=>{
+  const dirty=[...document.querySelectorAll('.view-cart form input')].some(i=>i.value!==i.defaultValue)
+  document.querySelector('.total a').hidden=dirty
+})
+
 document.querySelectorAll('input').forEach(input=>{
   input.oninvalid=()=>{
     if(input.validity.valueMissing)input.setCustomValidity('Осы өрісті толтырыңыз')

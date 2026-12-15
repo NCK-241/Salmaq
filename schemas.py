@@ -63,3 +63,22 @@ class ProductData(CategoryData):
 
 class Quantity(Data):
     qty: int = Field(ge=0,le=99)
+
+class Delivery(Data):
+    recipient: str = Field(min_length=2,max_length=80)
+    phone: str = Field(min_length=10,max_length=24)
+    city: str = Field(min_length=2,max_length=80)
+    street: str = Field(min_length=2,max_length=120)
+    house: str = Field(min_length=1,max_length=16)
+    apartment: str = Field(default="",max_length=16)
+    slot: str = Field(pattern=r"^(09–13|13–17|17–21)$")
+    note: str = Field(default="",max_length=240)
+    expected_total: int = Field(gt=0)
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls,value):
+        digits=re.sub(r"[ ()-]", "", value)
+        if not re.fullmatch(r"\+?[0-9]{10,15}", digits):
+            raise ValueError("Телефон нөмірі 10–15 цифрдан тұруы керек")
+        return digits

@@ -3,6 +3,9 @@ import os, tempfile, sqlite3, time
 from datetime import date,timedelta
 from concurrent.futures import ThreadPoolExecutor
 
+delivery=dict(recipient='Тест Адам',phone='+7 000 000 00 00',city='Көкшетау',
+              street='Үлгі көшесі',house='10',apartment='3',slot='13–17',note='Сынақ',expected_total=15000)
+
 with tempfile.TemporaryDirectory() as folder:
     os.environ['DATABASE_URL']='sqlite:///'+folder+'/validation.db'
     from main import app,engine,key,jwt
@@ -58,13 +61,19 @@ with tempfile.TemporaryDirectory() as folder:
         for qty in [-1,100,False,1.2]:
             check('PUT','/api/cart/1',422,json={'qty':qty})
         check('PUT','/api/cart/1',200,json={'qty':3})
+        for field,value in [('city','  '),('house',''),('recipient',''),('phone','12345invalid'),('slot','any'),('note','x'*241)]:
+            check('POST','/api/orders',422,json={**delivery,field:value})
+        check('POST','/api/orders',409,json=dict(delivery,expected_total=1))
         with ThreadPoolExecutor(2) as pool:
-            results=list(pool.map(lambda _:c.post('/api/orders').status_code,range(2)))
+            results=list(pool.map(lambda _:c.post('/api/orders',json=delivery).status_code,range(2)))
             assert sorted(results)==[201,409],results
+        assert 'Үлгі көшесі' in check('GET','/cart',200).text
         check('POST','/logout',200)
         check('GET',readings,401,headers={'Authorization':'Bearer '+raw})
         check('POST','/token',200,data=cred)
         check('GET',readings,200)
+        check('POST','/token',200,data=dict(username='admin',password='Salmaq23!'))
+        assert 'Үлгі көшесі' not in check('GET','/cart',200).text
         with engine.connect() as db:
             assert db.exec_driver_sql('PRAGMA foreign_keys').scalar()==1
             assert db.exec_driver_sql('PRAGMA integrity_check').scalar()=='ok'

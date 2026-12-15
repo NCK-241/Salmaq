@@ -1,6 +1,9 @@
 import os,sys,tempfile,subprocess,time,socket
 import httpx
 
+delivery=dict(recipient='Тест Адам',phone='+7 000 000 00 00',city='Көкшетау',
+              street='Үлгі көшесі',house='10',apartment='3',slot='13–17',note='Сынақ',expected_total=10000)
+
 with tempfile.TemporaryDirectory() as root:
     os.environ['PYTHONPATH']=os.path.abspath('.venv/Lib/site-packages')
     os.environ['DATABASE_URL']='sqlite:///'+root+'/test.db'
@@ -45,8 +48,8 @@ with tempfile.TemporaryDirectory() as root:
         assert c.put('/api/profile',json=profile).is_success
         assert c.post('/api/categories',json={'name':'test'}).status_code==403
         assert c.put('/api/cart/1',json={'qty':2}).is_success
-        assert c.post('/api/orders').json()['total']==10000
-        assert c.post('/api/orders').status_code==409
+        assert c.post('/api/orders',json=delivery).json()['total']==10000
+        assert c.post('/api/orders',json=delivery).status_code==409
         login('admin')
         assert c.get('/admin').is_success
         assert c.get(path).json()==[]
@@ -67,7 +70,7 @@ with tempfile.TemporaryDirectory() as root:
         start()
         login('tester')
         assert c.get(path).json()==[dict(a,pulse=77)]
-        assert '10000' in c.get('/cart').text
+        assert '10000' in c.get('/cart').text and 'Үлгі көшесі' in c.get('/cart').text
         assert c.delete(url).is_success and c.get(path).json()==[]
         assert c.post('/logout').is_success and c.get(path).status_code==401
         print('PASS')
