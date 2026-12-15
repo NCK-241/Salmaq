@@ -1,9 +1,12 @@
 @echo off
-cd /d "%~dp0"
-if not exist .venv\Scripts\python.exe python -m venv .venv
+setlocal
+cd /d "%~dp0" || goto fail
 set "PY=.venv\Scripts\python.exe"
-"%PY%" -m pip install -r requirements.txt || goto fail
-"%PY%" db.py || goto fail
-"%PY%" -m uvicorn main:app --host 127.0.0.1 --port 8232
+if not exist "%PY%" python -m venv .venv
+if not exist "%PY%" goto fail
+"%PY%" launch.py || goto fail
+exit /b 0
 :fail
+echo Salmaq could not start. Check the messages above.
 pause
+exit /b 1
