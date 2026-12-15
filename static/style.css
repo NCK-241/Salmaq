@@ -6,3 +6,8 @@ form.line>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .grid>a,.form,main{overflow-wrap:anywhere}
 #filter input{width:155px}
 @media(max-width:600px){form.line label,form.line input,form.line select,#filter input{width:100%;max-width:100%}.form .pair{gap:10px}td,th{padding:9px}nav{gap:10px}.stat{font-size:13px}aside{bottom:8px;padding:10px}}
+
+.demo-login{border-top:1px solid #d6e6e4;padding-top:16px;margin-bottom:0}
+.demo-login .pair{margin:10px 0;gap:8px}
+.demo-login .lite{flex:1;min-width:110px;padding:12px 5px}
+.demo-login small{color:#466568}

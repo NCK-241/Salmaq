@@ -1,5 +1,5 @@
 <!doctype html><html lang="kk"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{title}} · Salmaq</title><link rel="stylesheet" href="/static/style.css">
+<title>{{title}} · Salmaq</title><link rel="stylesheet" href="/static/style.css?v=3">
 <header><nav><a class="logo" href="/"><svg width="37" height="37" viewBox="0 0 40 40"><rect width="40" height="40" rx="13" fill="#08796f"/><path d="M5 21h8l4-11 6 20 4-9h8" stroke="white" fill="none" stroke-width="3"/></svg>Salmaq</a>
 {% for url,label in ([('dashboard','Шолу'),('history','Тарих'),('charts','Графиктер'),('shop','Құралдар'),('cart','Себет'),('profile','Профиль')] if u else [('login','Кіру'),('register','Тіркелу')]) %}
 <a class="{{'active' if page==url}}" href="/{{url}}">{{label}}</a>{% endfor %}
@@ -27,7 +27,10 @@
 {% if page!='profile' %}{{field('login' if reg else 'username','Логин (латын әріптері, сан, _)', '', 'text','pattern="[a-zA-Z0-9_]{3,30}"')}}{{field('password','Құпиясөз (8–64 таңба)','','password','minlength=8 maxlength=64')}}{% endif %}
 {% if page!='login' %}{{field('name','Аты',u.name if u and not reg else '')}}<div class="pair">{{field('height','Бойы, см',u.height if u and not reg else '','number','min=80 max=250 step=0.1')}}{{field('age','Жасы',u.age if u and not reg else '','number','min=18 max=120')}}</div><p>18 жастан бастап. Бойды өзгерту бұрынғы жазбаларға әсер етпейді.</p>{% endif %}{% endif %}
 <button>{{title if page in ['login','register'] else 'Сақтау'}}</button>
-{% if page=='login' %}<a href="/register">Жаңа тіркелгі ашу</a>{% endif %}</form>
+{% if page=='login' %}<a href="/register">Жаңа тіркелгі ашу</a>
+<section class="demo-login"><b>Оқу тіркелгісімен кіру</b>
+<div class="pair"><button type="button" class="lite" data-demo="demo">Пайдаланушы</button><button type="button" class="lite" data-demo="admin">Әкімші</button></div>
+<small>Логин: demo немесе admin · Құпиясөз: Salmaq23!</small></section>{% endif %}</form>
 {% else %}
 <div class="line"><h1>{{'Сәлем, '+u.name+'!' if page=='dashboard' else title}}</h1>
 {% if rows is defined %}<a class="btn" href="/measure">＋ Өлшем қосу</a>{% endif %}</div>
@@ -65,4 +68,4 @@
 {% if path=='products' %}{{field('price','Бағасы',x.price,'number','min=1')}}{{field('description','Сипаттамасы',x.description)}}<select name="category_id" aria-label="Санат" required>{% for c in cats %}<option value="{{c.id}}" {{'selected' if x.category_id==c.id}}>{{c.name}}</option>{% endfor %}</select>{% endif %}
 {% if path=='products' and not cats %}<p>Алдымен санат қосыңыз.</p>{% else %}<button>{{'Сақтау' if x else 'Қосу'}}</button>{% endif %}{% if x %}{{delbtn(url)}}{% endif %}</form>{% endfor %}{% endfor %}
 {% endif %}{% endif %}
-</main><aside hidden role="alert"></aside><script src="/static/app.js"></script></html>
+</main><aside hidden role="alert"></aside><script src="/static/app.js?v=3"></script></html>

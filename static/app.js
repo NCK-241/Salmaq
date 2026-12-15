@@ -19,6 +19,12 @@ async function send(el){
   if(el.dataset.zero)data.set('qty','0')
   el.dataset.pending='1'
   const login=url==='/token'
+  if(login){
+    data.set('username',data.get('username').trim())
+    if(['demo','admin'].includes(data.get('username').toLowerCase())){
+      data.set('password',data.get('password').trim())
+    }
+  }
   try{
     const res=await fetch(url,{method,headers:login?{}:{'Content-Type':'application/json'},
       body:login?new URLSearchParams(data):JSON.stringify(Object.fromEntries(data))})
@@ -79,3 +85,13 @@ document.querySelectorAll('input').forEach(input=>{
   input.oninput=()=>input.setCustomValidity('')
 })
 chart().catch(()=>error('График жүктелмеді'))
+
+document.querySelectorAll('[data-demo]').forEach(button=>{
+  button.onclick=()=>{
+    const form=button.form
+    form.elements.username.value=button.dataset.demo
+    form.elements.password.value='Salmaq23!'
+    form.querySelectorAll('input').forEach(input=>input.setCustomValidity(''))
+    form.requestSubmit()
+  }
+})
