@@ -1,22 +1,36 @@
 const alertBox=document.querySelector('aside')
-function error(text){
+let timer
+function error(text,success=false){
+  clearTimeout(timer)
+  alertBox.classList.toggle("success",success)
   alertBox.textContent=text
   alertBox.hidden=false
-  setTimeout(()=>alertBox.hidden=true,5500)
+  timer=setTimeout(()=>alertBox.hidden=true,success?2100:5500)
 }
+const notice=sessionStorage.getItem('notice')
+sessionStorage.removeItem('notice')
+if(notice)error(notice,true)
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 async function send(el){
+  if(el.dataset.pending)return
   const {url,method='POST',next}=el.dataset
   if(method==='DELETE'&&!confirm('Жазбаны жою керек пе?'))return
   const data=el.tagName==='FORM'?new FormData(el):new FormData()
+  if(el.dataset.zero)data.set('qty','0')
+  el.dataset.pending='1'
   const login=url==='/token'
   try{
     const res=await fetch(url,{method,headers:login?{}:{'Content-Type':'application/json'},
       body:login?new URLSearchParams(data):JSON.stringify(Object.fromEntries(data))})
-    if(res.ok){location.assign(next||location.href);return}
+    if(res.ok){
+      const msg={'/token':'Жүйеге кірдіңіз','/logout':'Жүйеден шықтыңыз','/api/register':'Тіркелгі ашылды. Жүйеге кіріңіз.','/api/orders':'Тапсырыс қабылданды'}
+      sessionStorage.setItem('notice',msg[url]||(method==='DELETE'||data.get('qty')==='0'?'Жазба жойылды':'Өзгерістер сақталды'))
+      location.assign(next||location.href);return
+    }
     const {detail}=await res.json()
-    if(res.status===401&&!login){location.assign('/login');return}
+    if(res.status===401&&!login){sessionStorage.setItem('notice','Қайта кіріңіз');location.assign('/login');return}
     error(typeof detail==='string'?detail:detail[0].msg.split('Value error, ')[1]||'Өрістердің мәні мен ұзындығын тексеріңіз')
-  }catch{error('Сервермен байланыс үзілді')}
+  }catch{error('Сервермен байланыс үзілді')}finally{delete el.dataset.pending}
 }
 document.querySelectorAll('form[data-url]').forEach(f=>f.onsubmit=e=>{e.preventDefault();send(f)})
 document.querySelectorAll('button[data-url]').forEach(b=>b.onclick=()=>send(b))
@@ -29,6 +43,7 @@ async function chart(){
   const res=await fetch('/api/readings'+location.search)
   if(!res.ok)return error('График жүктелмеді')
   const rows=(await res.json()).reverse()
+  if(!rows.length){canvas.replaceWith('Өлшем табылмады');return}
   const dates=rows.map(r=>Date.parse(r.day))
   function draw(){
     const w=canvas.clientWidth,h=canvas.clientHeight,c=canvas.getContext('2d')
@@ -55,4 +70,12 @@ async function chart(){
   }
   metric.onchange=draw;window.onresize=draw;draw()
 }
-chart()
+document.querySelectorAll('input').forEach(input=>{
+  input.oninvalid=()=>{
+    if(input.validity.valueMissing)input.setCustomValidity('Осы өрісті толтырыңыз')
+    else if(input.validity.patternMismatch)input.setCustomValidity('3–30 таңба: латын әріптері, сандар немесе _')
+    else input.setCustomValidity('Мәнді және рұқсат етілген аралықты тексеріңіз')
+  }
+  input.oninput=()=>input.setCustomValidity('')
+})
+chart().catch(()=>error('График жүктелмеді'))

@@ -8,7 +8,13 @@ from fastapi.templating import Jinja2Templates
 from fastapi.openapi.docs import get_swagger_ui_html
 import swagger_ui
 swagger_ui_path=os.path.join(os.path.dirname(swagger_ui.__file__),"static")
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy import text
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from time import time
+from threading import Lock
 from db import *
 from schemas import *
 
@@ -17,7 +23,37 @@ app = FastAPI(title="Salmaq", docs_url=None)
 app.mount("/static", StaticFiles(directory="static"))
 app.mount("/swagger", StaticFiles(directory=swagger_ui_path))
 templates = Jinja2Templates(directory="templates")
-key = os.getenv("JWT_KEY") or secrets.token_hex(32)
+app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
+key = secrets.token_hex(32)
+revoked = {}
+guard = Lock()
+
+def failure(request,status,detail):
+    if request.method=="GET" and not request.url.path.startswith("/api/"):
+        return templates.TemplateResponse(request,"page.html",
+            dict(page="failure",title="Қате",error=detail,u=None),status_code=status)
+    return JSONResponse({"detail":detail},status_code=status)
+
+@app.exception_handler(HTTPException)
+async def http_error(request,exc):
+    return failure(request,exc.status_code,
+        "Бет табылмады" if exc.detail=="Not Found" else exc.detail)
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request,exc):
+    errors=[]
+    for e in exc.errors():
+        item={k:e[k] for k in ("type","loc","msg")}
+        if e["loc"]==("body","weight") and isinstance(e.get("input"),(int,float)):
+            item["input"]=str(e["input"])[:30]
+        errors.append(item)
+    if request.method=="GET" and not request.url.path.startswith("/api/"):
+        return failure(request,422,"Күнді, бағаны немесе бет нөмірін тексеріңіз")
+    return JSONResponse({"detail":errors},status_code=422)
+
+@app.exception_handler(SQLAlchemyError)
+async def storage_error(request,exc):
+    return failure(request,503,"Дерекқор уақытша қолжетімсіз. Қайталап көріңіз.")
 oauth = OAuth2PasswordBearer(tokenUrl="/token",auto_error=False)
 
 @app.get("/docs",include_in_schema=False)
@@ -30,6 +66,9 @@ def docs():
 async def privacy(request: Request, call_next):
     if request.method != "GET" and request.headers.get("sec-fetch-site") == "cross-site":
         return Response(status_code=403)
+    origin=request.headers.get("origin")
+    if request.method!="GET" and origin and origin!=str(request.base_url).rstrip("/"):
+        return failure(request,403,"Сұранысқа рұқсат жоқ")
     response = await call_next(request)
     response.headers["Cache-Control"]="no-store"
     response.headers["X-Frame-Options"]="DENY"
@@ -50,9 +89,14 @@ def save(s):
 
 def optional(request: Request, token=Depends(oauth), s=db):
     try:
-        data = jwt.decode(token or request.cookies.get("access",""),key,algorithms=["HS256"])
+        raw=token or request.cookies.get("salmaq_session","")
+        data=jwt.decode(raw,key,algorithms=["HS256"],options={"require":["exp","sub","jti"]})
+        with guard:
+            if data["jti"] in revoked:
+                return None
+        request.state.claims=data
         return s.get(User,int(data["sub"]))
-    except jwt.InvalidTokenError:
+    except (jwt.InvalidTokenError,ValueError,TypeError):
         return None
 
 def current(u=Depends(optional)):
@@ -73,6 +117,8 @@ def register(data:Register,s=db):
         raise HTTPException(422,"Бос жолға рұқсат жоқ")
     if len(data.password.encode())>72:
         raise HTTPException(422,"Құпиясөз 72 байттан аспауы керек")
+    if s.scalar(select(User.id).where(User.login==data.login.lower())):
+        raise HTTPException(409,"Бұл логин тіркелген")
     s.add(User(**data.model_dump(exclude={"password","login"}),
                login=data.login.lower(),password=bcrypt.hash(data.password)))
     save(s)
@@ -81,16 +127,22 @@ def register(data:Register,s=db):
 @app.post("/token")
 def login(response:Response, form=Depends(OAuth2PasswordRequestForm),s=db):
     u=s.scalar(select(User).where(User.login==form.username.strip().lower()))
-    if not u or len(form.password.encode())>72 or not bcrypt.verify(form.password,u.password):
+    if not u or "\x00" in form.password or len(form.password.encode())>72 or not bcrypt.verify(form.password,u.password):
         raise HTTPException(401,"Логин немесе құпиясөз қате")
     expiry=datetime.now(timezone.utc)+timedelta(hours=2)
-    token=jwt.encode({"sub":str(u.id),"exp":expiry},key,algorithm="HS256")
-    response.set_cookie("access",token,httponly=True,samesite="strict",max_age=7200)
+    token=jwt.encode({"sub":str(u.id),"exp":expiry,"jti":secrets.token_hex(16)},key,algorithm="HS256")
+    response.set_cookie("salmaq_session",token,httponly=True,samesite="strict",max_age=7200)
     return {"access_token":token,"token_type":"bearer"}
 
 @app.post("/logout")
-def logout(response:Response):
-    response.delete_cookie("access")
+def logout(request:Request,response:Response,u=Depends(optional)):
+    if u:
+        data=request.state.claims
+        with guard:
+            for k in [k for k,v in revoked.items() if v<=time()]:
+                del revoked[k]
+            revoked[data["jti"]]=data["exp"]
+    response.delete_cookie("salmaq_session")
     return {"ok":True}
 
 @app.put("/api/profile")
@@ -110,10 +162,15 @@ def readings(s,u,start=None,end=None):
     return s.scalars(q.order_by(Reading.day.desc())).all()
 
 @app.get("/api/readings",response_model=list[ReadingRead])
-def history(start:date|None=None,end:date|None=None,u=auth,s=db):
+def history(start:Day|None=None,end:Day|None=None,u=auth,s=db):
     return readings(s,u,start,end)
 
+def check_id(value):
+    if not 1<=value<=2**63-1:
+        raise HTTPException(404,"Жазба табылмады")
+
 def owned(s,u,rid):
+    check_id(rid)
     row=s.scalar(select(Reading).where(
         Reading.id==rid, Reading.user_id==u.id))
     if not row:
@@ -123,6 +180,12 @@ def owned(s,u,rid):
 def write(s,row,data):
     for field,value in data.model_dump(mode="json").items():
         setattr(row,field,value)
+    if isinstance(row,Reading):
+        with s.no_autoflush:
+            duplicate=s.scalar(select(Reading.id).where(
+                Reading.user_id==row.user_id,Reading.day==row.day,Reading.id!=row.id))
+        if duplicate:
+            raise HTTPException(409,"Бұл күнге өлшем енгізілген. Тарихтан өзгертіңіз.")
     s.add(row)
     save(s)
     return row
@@ -142,6 +205,7 @@ def remove(rid:int,u=auth,s=db):
     return {"ok":True}
 
 def find(s,model,pk):
+    check_id(pk)
     row=s.get(model,pk)
     if not row:
         raise HTTPException(404,"Табылмады")
@@ -163,6 +227,7 @@ def basket(s,u):
 
 @app.post("/api/orders",status_code=201)
 def checkout(u=auth,s=db):
+    s.execute(text("BEGIN IMMEDIATE"))
     rows=basket(s,u)
     if not rows:
         raise HTTPException(409,"Себет бос")
@@ -208,8 +273,8 @@ pages={"":"Басты бет","login":"Кіру","register":"Тіркелу","da
 
 @app.get("/",include_in_schema=False)
 @app.get("/{page}",include_in_schema=False)
-def view(request:Request,page:str="",rid:int=0,start:date|None=None,end:date|None=None,
-         q:str="",cat:int=0,minimum:int=0,maximum:int=10**9,n:int=Query(1,ge=1),pid:int=0,
+def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=None,
+         q:str=Query("",max_length=55),cat:int=Query(0,ge=0),minimum:int=Query(0,ge=0),maximum:int=Query(10**9,ge=0),n:int=Query(1,ge=1),pid:int=0,
          u=Depends(optional),s=db):
     if page not in pages:
         raise HTTPException(404)
@@ -226,16 +291,20 @@ def view(request:Request,page:str="",rid:int=0,start:date|None=None,end:date|Non
     if page=="measure":
         ctx["row"]=owned(s,u,rid) if rid else None
     if page in ("shop","admin"):
+        if minimum>maximum:
+            ctx["error"]="Ең төмен баға ең жоғары бағадан аспауы керек"
+        q=q.strip()
         products=s.scalars(select(Product).order_by(Product.id)).all()
         result=[p for p in products if q.casefold() in p.name.casefold()
                 and (not cat or p.category_id==cat) and minimum<=p.price<=maximum]
         ctx.update(cats=s.scalars(select(Category)).all(),products=products if page=="admin"
                    else result[(n-1)*4:n*4],n=n,more=len(result)>4*n,
                    item=find(s,Product,pid) if pid else None)
+        if pid:
+            current_item=s.get(Cart,(u.id,pid))
+            ctx["quantity"]=current_item.qty if current_item else 1
     if page=="cart":
         rows=basket(s,u)
         ctx.update(cart=rows,total=sum(c.qty*p.price for c,p in rows),
             orders=s.scalars(select(Order).where(Order.user_id==u.id).order_by(Order.id.desc())).all())
     return templates.TemplateResponse(request,"page.html",ctx)
-
-

@@ -73,7 +73,7 @@ class Order(Base):
 def init():
     Base.metadata.create_all(engine)
     with Session.begin() as s:
-        if s.scalar(select(User.id)):
+        if any(s.scalar(select(t).limit(1)) is not None for t in Base.metadata.sorted_tables):
             return
         for login,name in [('demo','Айдана'),('admin','Әкімші')]:
             u = User(login=login, name=name, age=26, height=172,
