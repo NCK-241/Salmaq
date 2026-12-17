@@ -21,8 +21,10 @@ with tempfile.TemporaryDirectory() as folder:
             count+=1
             return r
         readings='/api/readings'
-        for page in ('dashboard','profile','history','charts','cart','measure','shop','admin'):
-            check('GET','/'+page,307,follow_redirects=False)
+        check('GET','/shop',200,follow_redirects=False)
+        for page in ('dashboard','profile','history','charts','cart','checkout','measure','admin'):
+            response=check('GET','/'+page,307,follow_redirects=False)
+            assert response.headers['location']=='/login'
         for method,path in [('GET',readings),('POST',readings),('PUT',readings+'/1'),('DELETE',readings+'/1'),('POST','/api/orders')]:
             check(method,path,401)
         reg=dict(name='Сынақ',height=172,age=23,login='test2',password='Example99!')
@@ -79,7 +81,8 @@ with tempfile.TemporaryDirectory() as folder:
             assert db.exec_driver_sql('PRAGMA integrity_check').scalar()=='ok'
             assert not db.exec_driver_sql('PRAGMA foreign_key_check').all()
             assert db.exec_driver_sql('SELECT password FROM users WHERE login=?',('test2',)).scalar().startswith('$2')
-            assert db.exec_driver_sql('SELECT count(*) FROM orders').scalar()==1
+            # The fixture already contains a sample order for a different account.
+            assert db.exec_driver_sql('SELECT count(*) FROM orders JOIN users ON users.id=orders.user_id WHERE users.login=?',('test2',)).scalar()==1
     engine.dispose()
     print('PASS:',count,'HTTP checks, concurrent checkout, password hash and SQLite integrity')
 
