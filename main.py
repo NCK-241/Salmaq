@@ -287,7 +287,7 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
          u=Depends(optional),s=db):
     if page not in pages:
         raise HTTPException(404)
-    if page not in ("","login","register") and not u:
+    if page not in ("","login","register","shop") and not u:
         return RedirectResponse("/login")
     if page=="admin":
         admin(u)
@@ -309,7 +309,7 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
         ctx.update(cats=s.scalars(select(Category)).all(),products=products if page=="admin"
                    else result[(n-1)*4:n*4],n=n,more=len(result)>4*n,
                    item=find(s,Product,pid) if pid else None)
-        if pid:
+        if pid and u:
             current_item=s.get(Cart,(u.id,pid))
             ctx["quantity"]=current_item.qty if current_item else 1
     if page in ("cart","checkout"):

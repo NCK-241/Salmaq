@@ -72,6 +72,16 @@ async def app(scope, receive, send):
                 response.headers["Cache-Control"] = "no-store"
                 return await response(scope, receive, send)
         if not hmac.compare_digest(request.cookies.get(cookie, "").encode(), token.encode()):
+            if request.method in {"GET", "HEAD"} and path in {
+                "/", "/shop", "/static/style.css", "/static/app.js"
+            }:
+                # Public pages render as a guest, even if an application
+                # session cookie or Authorization header is present.
+                public_scope = dict(scope, headers=[
+                    (k, v) for k, v in scope["headers"]
+                    if k not in {b"cookie", b"authorization"}
+                ])
+                return await salmaq_app(public_scope, receive, send)
             response = HTMLResponse(prompt, status_code=401, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
             return await response(scope, receive, send)
     await salmaq_app(scope, receive, send)
