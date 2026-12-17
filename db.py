@@ -93,6 +93,7 @@ def init():
             s.add(u)
             s.flush()
             if not u.admin:
+                demo_user_id = u.id
                 for i,w in enumerate(DEMO_WEIGHTS):
                     s.add(Reading(user_id=u.id, day=str(date.today()-timedelta(days=24-2*i)),
                                   weight=w,height=172,high=118+i%5,low=76+i%3,pulse=72-i%7))
@@ -107,6 +108,15 @@ def init():
                     description=['Салмақты килограммен көрсетеді. Тегіс еденге қойылады.',
                     'Қысымның екі мәнін дисплейде көрсетеді. Манжет жиынтыққа кіреді.',
                     'Жүрек соғысының минуттық жиілігін көрсетеді. Бауы реттеледі.'][c.id-1]))
+
+        # Fictional order on a clean installation; existing databases are left intact.
+        demo_product=s.scalar(select(Product).order_by(Product.id).limit(1))
+        s.add(Order(user_id=demo_user_id, day=str(date.today()),
+                    items=f"{demo_product.name} × 1", total=demo_product.price,
+                    delivery={"recipient":"Оқу клиенті","phone":"+70000000000",
+                              "city":"Үлгі қала","street":"Үлгі көшесі","house":"12",
+                              "apartment":"","slot":"13-17","note":"Оқу тапсырысы"}))
+
 
 if __name__ == "__main__":
     init()

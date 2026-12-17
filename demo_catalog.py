@@ -1,4 +1,4 @@
-"""Per-login catalog sandbox. Only the already-public catalog is copied."""
+"""Per-login shop sandbox. No private profiles or orders are copied."""
 import re
 import secrets
 from pathlib import Path
@@ -10,15 +10,16 @@ from fastapi import HTTPException
 from sqlalchemy import URL, create_engine, event, select
 from sqlalchemy.pool import NullPool
 
-from db import Category, Product, foreign_keys
+from db import Cart, Category, Order, Product, User, foreign_keys
 
 _root = TemporaryDirectory(prefix="salmaq-catalog-")
 _stores = {}
 _lock = Lock()
-_TABLES = (Category.__table__, Product.__table__)
+_CATALOG = (Category.__table__, Product.__table__)
+_TABLES = (User.__table__, *_CATALOG, Cart.__table__, Order.__table__)
 
 
-def bind_demo_catalog(s, claims):
+def bind_demo_catalog(s, claims, user_id):
     jti, expires = claims["jti"], claims["exp"]
     if not isinstance(jti, str) or not re.fullmatch(r"[0-9a-f]{32}", jti):
         raise HTTPException(401, "Sign in again")
@@ -40,7 +41,11 @@ def bind_demo_catalog(s, claims):
                 for table in _TABLES:
                     table.create(engine)
                 with engine.begin() as conn:
-                    for table in _TABLES:
+                    # Only this synthetic owner row is needed for SQLite FKs.
+                    conn.execute(User.__table__.insert().values(
+                        id=user_id, login="sandbox", password="disabled",
+                        name="Demo", age=26, height=172, admin=0))
+                    for table in _CATALOG:
                         rows = [dict(row) for row in s.execute(select(table)).mappings()]
                         if rows:
                             conn.execute(table.insert(), rows)
@@ -53,3 +58,5 @@ def bind_demo_catalog(s, claims):
             _, engine, _ = found
     s.bind_mapper(Category, engine)
     s.bind_mapper(Product, engine)
+    s.bind_mapper(Cart, engine)
+    s.bind_mapper(Order, engine)

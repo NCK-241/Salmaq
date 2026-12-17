@@ -249,8 +249,17 @@ def find(s,model,pk):
         raise HTTPException(404,"Табылмады")
     return row
 
+def shop_user(request: Request, u=Depends(optional), s=db):
+    if not u:
+        raise HTTPException(401, "Sign in")
+    if read_only_demo(u):
+        bind_demo_catalog(s, request.state.claims, u.id)
+    return u
+
+
 @app.put("/api/cart/{pid}")
-def cart(pid:int,data:Quantity,u=auth,s=db):
+def cart(pid:int,data:Quantity,u=Depends(shop_user),s=db):
+    s.connection(bind_arguments={"mapper": Cart}).exec_driver_sql("BEGIN IMMEDIATE")
     find(s,Product,pid)
     row=s.get(Cart,(u.id,pid))
     if data.qty:
@@ -261,13 +270,14 @@ def cart(pid:int,data:Quantity,u=auth,s=db):
     return data
 
 def basket(s,u):
-    if read_only_demo(u):
-        return []
     return s.execute(select(Cart,Product).join(Product).where(Cart.user_id==u.id)).all()
 
 @app.post("/api/orders",status_code=201)
-def checkout(data:Delivery,u=auth,s=db):
-    s.execute(text("BEGIN IMMEDIATE"))
+def checkout(data:Delivery,u=Depends(shop_user),s=db):
+    conn=s.connection(bind_arguments={"mapper": Order})
+    conn.exec_driver_sql("BEGIN IMMEDIATE")
+    if read_only_demo(u) and conn.execute(select(func.count()).select_from(Order)).scalar_one()>=40:
+        raise HTTPException(409, "Demo order limit reached. Sign in again for a new demo session.")
     rows=basket(s,u)
     if not rows:
         raise HTTPException(409,"Себет бос")
@@ -276,12 +286,13 @@ def checkout(data:Delivery,u=auth,s=db):
     if data.expected_total!=total:
         raise HTTPException(409,"Сома өзгерді. Себетті қайта тексеріңіз.")
     delivery=data.model_dump(exclude={"expected_total"})
-    s.add(Order(user_id=u.id,day=str(date.today()),items=items,
-                total=total,delivery=delivery))
+    order=Order(user_id=u.id,day=str(date.today()),items=items,
+                total=total,delivery=delivery)
+    s.add(order)
     for c,p in rows:
         s.delete(c)
     save(s)
-    return {"total":total}
+    return {"total":total,"order_id":order.id}
 
 # The shared demo administrator can write only to a catalog sandbox.
 def catalog_admin(request: Request, u=Depends(optional), s=db):
@@ -289,7 +300,7 @@ def catalog_admin(request: Request, u=Depends(optional), s=db):
         raise HTTPException(401, "Sign in")
     admin(u)
     if read_only_demo(u):
-        bind_demo_catalog(s, request.state.claims)
+        bind_demo_catalog(s, request.state.claims, u.id)
     return u
 
 
@@ -322,7 +333,10 @@ def change_product(pk:int,data:ProductData,s=db,u=Depends(catalog_admin)):
 
 @app.delete("/api/products/{pk}")
 def delete_product(pk:int,s=db,u=Depends(catalog_admin)):
-    s.delete(find(s,Product,pk))
+    product=find(s,Product,pk)
+    if read_only_demo(u):
+        s.query(Cart).filter(Cart.product_id==pk).delete(synchronize_session=False)
+    s.delete(product)
     save(s)
     return {"ok":True}
 
@@ -339,7 +353,7 @@ pages={"":"Басты бет","login":"Кіру","register":"Тіркелу","da
 @app.get("/",include_in_schema=False)
 @app.get("/{page}",include_in_schema=False)
 def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=None,
-         q:str=Query("",max_length=55),cat:int=Query(0,ge=0),minimum:int=Query(0,ge=0),maximum:int=Query(10**9,ge=0),n:int=Query(1,ge=1),pid:int=0,profile_id:int=Query(0,ge=0),
+         q:str=Query("",max_length=55),cat:int=Query(0,ge=0),minimum:int=Query(0,ge=0),maximum:int=Query(10**9,ge=0),n:int=Query(1,ge=1),pid:int=0,profile_id:int=Query(0,ge=0),order:int=Query(0,ge=0,le=2**63-1),
          u=Depends(optional),s=db):
     if page not in pages:
         raise HTTPException(404)
@@ -349,8 +363,8 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
         admin(u)
     sample_mode = read_only_demo(u)
     demo_catalog = bool(sample_mode and u.admin)
-    if demo_catalog and page in ("admin", "shop"):
-        bind_demo_catalog(s, request.state.claims)
+    if sample_mode and page in ("admin", "shop", "cart", "checkout"):
+        bind_demo_catalog(s, request.state.claims, u.id)
     ctx=dict(page=page,title=pages[page],u=u,today=str(date.today()),error="",
              public_demo=sample_mode,demo_catalog=demo_catalog)
     if page == "admin":
@@ -364,8 +378,23 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
             rows = s.execute(select(User.id, User.name, User.login, User.admin).order_by(User.id))
             profiles = [{"id": row.id, "name": row.name, "login": row.login,
                          "role": "Әкімші" if row.admin else "Пайдаланушы"} for row in rows]
-        ctx.update(admin_profiles=profiles,
-                   selected_profile=next((p for p in profiles if p["id"] == profile_id), None))
+        selected=next((p for p in profiles if p["id"] == profile_id), None)
+        profile_orders=[]
+        if selected and os.getenv("SALMAQ_HOSTED") != "1":
+            profile_orders=s.scalars(select(Order).where(Order.user_id==selected["id"]).order_by(Order.id.desc())).all()
+        elif selected and profile_id in (1, 2):
+            # Display example purchases only; never load hosted customers' details.
+            profile_orders=[{
+                "id":100+profile_id,"day":date.today().isoformat(),
+                "items":"Электронды таразы × 1" if profile_id==1 else "Тонометр × 1",
+                "total":7500 if profile_id==1 else 12500,
+                "delivery":{
+                    "recipient":selected["name"],"phone":"+7 000 000 00 00",
+                    "city":"Үлгі қала","street":"Үлгі көшесі","house":str(profile_id+10),
+                    "apartment":"","slot":"13–17","note":"Оқу тапсырысы",
+                }
+            }]
+        ctx.update(admin_profiles=profiles,selected_profile=selected,profile_orders=profile_orders)
     if page in ("dashboard","charts","history"):
         if start and end and start>end:
             ctx.update(error="Күндер реті қате",rows=[])
@@ -385,7 +414,7 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
         ctx.update(cats=s.scalars(select(Category)).all(),products=products if page=="admin"
                    else result[(n-1)*4:n*4],n=n,more=len(result)>4*n,
                    item=find(s,Product,pid) if pid else None)
-        if pid and u and not sample_mode:
+        if pid and u:
             current_item=s.get(Cart,(u.id,pid))
             ctx["quantity"]=current_item.qty if current_item else 1
     if page in ("cart","checkout"):
@@ -393,5 +422,6 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
         if page=="checkout" and not rows:
             return RedirectResponse("/cart")
         ctx.update(cart=rows,total=sum(c.qty*p.price for c,p in rows),
-            orders=[] if sample_mode else s.scalars(select(Order).where(Order.user_id==u.id).order_by(Order.id.desc())).all())
+            orders=s.scalars(select(Order).where(Order.user_id==u.id).order_by(Order.id.desc())).all())
+        ctx["placed_order"]=next((o for o in ctx["orders"] if o.id==order),None) if page=="cart" else None
     return templates.TemplateResponse(request,"page.html",ctx)

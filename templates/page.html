@@ -8,7 +8,7 @@
 {% macro field(key,label,val='',type='text',opts='') %}<label>{{label}}<input name="{{key}}" type="{{type}}" value="{{val}}" required {{opts|safe}}></label>{% endmacro %}
 {% macro delbtn(url) %}<button type="button" class="danger" data-url="{{url}}" data-method="DELETE">Жою</button>{% endmacro %}
 {% set params=request.query_params %}
-{% if demo_catalog %}<p class="panel" role="status">Демо: осы сеанста каталогқа тауарлар мен санаттар қосуға, оларды өзгертуге және жоюға болады. Сеанс аяқталғанда өзгерістер жойылады.</p>{% elif public_demo %}<p class="panel" role="status">Demo: тек қарау режимі.</p>{% endif %}
+{% if demo_catalog %}<p class="panel" role="status">Демо: осы сеанста каталогқа тауарлар мен санаттар қосуға, оларды өзгертуге және жоюға болады. Сеанс аяқталғанда өзгерістер жойылады.</p>{% elif public_demo %}<p class="panel" role="status">Демо: денсаулық деректері тек қарауға арналған. Осы сеанста себетке тауар қосып, оқу тапсырысын рәсімдеуге болады.</p>{% endif %}
 {% if page=='failure' %}<section class="panel"><h1>{{error}}</h1><a href="/">Басты бетке оралу</a></section>
 {% elif page=='' %}
 <section class="hero"><div><b>ЖЕКЕ ДЕНСАУЛЫҚ КҮНДЕЛІГІ</b><h1>Өзгерісті күн сайын бақылаңыз</h1><p>Салмақты, қан қысымын және тамыр соғысын бір жерге жазып, өзгерістерді графиктен көріңіз.</p>
@@ -62,37 +62,38 @@
 {% elif p.category_id==3 %}<g transform="rotate(14 120 75)"><rect x="95" y="5" width="50" height="139" rx="18" fill="{{'#63a792' if 'Спорт' in p.name else '#a49fc8'}}"/><rect x="78" y="33" width="84" height="85" rx="24" fill="#605d85"/><rect x="82" y="36" width="76" height="77" rx="21" fill="#1c273e"/><path d="M90 73h14l7-18 9 33 6-15h21" stroke="#faa7a8" fill="none" stroke-width="3"/><text x="120" y="102" text-anchor="middle" fill="white">72</text></g>
 {% else %}<path d="M60 47h120v80H60z M60 47l30-24h60l30 24M120 47v80" fill="white" stroke="#397b96" stroke-width="4"/>{% endif %}</svg></div>{% endmacro %}
 <p>Оқу дүкені · Мекенжайды енгізіп, тапсырыс беруді сынап көріңіз. Төлем мен жеткізу жасалмайды.</p>
-{% if item %}<a href="/shop">← Каталогқа оралу</a><section class="panel product">{{illustration(item)}}<div><h2>{{item.name}}</h2><p>{{item.description}}</p><h2>{{item.price}} ₸</h2>{% if u and not public_demo %}<form class="line" data-method="PUT" data-url="/api/cart/{{item.id}}" data-next="/cart">{{field('qty','Себеттегі саны',quantity,'number','min=1 max=99')}}<button>Себетке сақтау</button></form>{% elif not u %}<a class="btn" href="/login">Кіру</a>{% endif %}</div></section>
+{% if item %}<a href="/shop">← Каталогқа оралу</a><section class="panel product">{{illustration(item)}}<div><h2>{{item.name}}</h2><p>{{item.description}}</p><h2>{{item.price}} ₸</h2>{% if u %}<form class="line" data-method="PUT" data-url="/api/cart/{{item.id}}" data-next="/cart" data-success="Тауар себетке қосылды">{{field('qty','Себеттегі саны',quantity,'number','min=1 max=99 step=1')}}<button>Себетке қосу</button></form>{% elif not u %}<a class="btn" href="/login">Кіру</a>{% endif %}</div></section>
 {% else %}
 <form class="line panel" id="filter"><input maxlength="55" aria-label="Атауы" placeholder="Атауы" name="q" value="{{params.get('q','')}}"><select name="cat"><option value="0">Барлық санат</option>{% for c in cats %}<option value="{{c.id}}" {{'selected' if params.get('cat')==c.id|string}}>{{c.name}}</option>{% endfor %}</select>
 {% for k,l in [('minimum','Ең төмен баға'),('maximum','Ең жоғары баға')] %}<input type="number" min="0" name="{{k}}" placeholder="{{l}}" value="{{params.get(k,'')}}">{% endfor %}<button>Іздеу</button><a href="/shop">Тазарту</a></form><p role="alert">{{error}}</p>
 <div class="grid">{% for p in products %}<a class="panel" href="/shop?pid={{p.id}}">{{illustration(p)}}<span>{{p.name}}</span><h2>{{p.price}} ₸ →</h2></a>{% else %}Тауар табылмады{% endfor %}</div>
 {% if n>1 %}<a href="{{request.url.include_query_params(n=n-1)}}">← Алдыңғы бет</a>{% endif %} {% if more %}<a href="{{request.url.include_query_params(n=n+1)}}">Келесі бет →</a>{% endif %}{% endif %}
 {% elif page=='cart' %}
-{% for c,p in cart %}<form class="line panel" data-url="/api/cart/{{p.id}}" data-method="PUT">{{p.name}} · {{p.price}} ₸ {{field('qty','Саны (0 — жою)',c.qty,'number','min=0 max=99')}}<button>Жаңарту</button><button type="button" class="danger" data-method="PUT" data-zero="1" data-url="/api/cart/{{p.id}}">Алып тастау</button></form>{% else %}Себет бос. <a href="/shop">Құралдарды қарау</a>{% endfor %}
+{% if placed_order %}<section class="panel" role="status"><h2>№ {{ placed_order.id }} оқу тапсырысы қабылданды</h2><p>Төлем алынған жоқ. Тауар жеткізілмейді.</p><a href="#order-{{ placed_order.id }}">Тапсырыс мәліметтерін көру</a></section>{% endif %}
+{% for c,p in cart %}<form class="line panel" data-url="/api/cart/{{p.id}}" data-method="PUT">{{p.name}} · {{p.price}} ₸ {{field('qty','Тауар саны',c.qty,'number','min=1 max=99 step=1')}}<button>Жаңарту</button><button type="button" class="danger" data-method="PUT" data-zero="1" data-url="/api/cart/{{p.id}}">Алып тастау</button></form>{% else %}Себет бос. <a href="/shop">Құралдарды қарау</a>{% endfor %}
 {% if cart %}<div class="line total"><h2>Барлығы · {{total}} ₸</h2><a class="btn" href="/checkout">Тапсырысты рәсімдеу →</a></div><p>Санды өзгертсеңіз, алдымен «Жаңарту» батырмасын басыңыз.</p>{% endif %}
-<h2>Тапсырыстар тарихы</h2>{% for o in orders %}<section class="panel"><div class="line"><b>№ {{o.id}} · {{o.day}}</b><b>{{o.total}} ₸</b></div><p>{{o.items}}</p>
-{% if o.delivery %}{% set d=o.delivery %}<details><summary>Жеткізу мәліметтері</summary><p>{{d.recipient}} · {{d.phone}}<br>{{d.city}}, {{d.street}}, {{d.house}}{% if d.apartment %}, {{d.apartment}}-пәтер{% endif %}<br>{{d.slot}} сағ. · {{d.note}}</p></details>{% else %}<small>Мекенжай көрсетілмеген</small>{% endif %}</section>{% else %}Тапсырыс жоқ{% endfor %}
+<h2>Тапсырыстар тарихы</h2>{% for o in orders %}<section class="panel" id="order-{{ o.id }}"><div class="line"><b>№ {{o.id}} · {{o.day}}</b><b>{{o.total}} ₸</b></div><p>{{o['items']}}</p>
+{% if o.delivery %}{% set d=o.delivery %}<details><summary>Жеткізу мәліметтері</summary><p>{{d.recipient}} · {{d.phone}}<br>{{d.city}}, {{d.street}}, {{d.house}}{% if d.apartment %}, {{d.apartment}}-пәтер{% endif %}<br>{{d.slot|replace('-','–')}} сағ.{% if d.note %}<br>Курьерге ескерту: {{d.note}}{% endif %}</p></details>{% else %}<small>Мекенжай көрсетілмеген</small>{% endif %}</section>{% else %}Тапсырыс жоқ{% endfor %}
 {% elif page=='checkout' %}
 <a href="/cart">← Себетке оралу</a>
 <div class="checkout"><form class="panel" data-url="/api/orders" data-next="/cart" id="delivery">
-<div id="entry"><h2>Алушы</h2><div class="pair">
-{{field('recipient','Аты-жөні',u.name,'text','minlength=2 maxlength=80')}}
+<div id="entry"><h2>Алушы</h2><p>Тек ойдан шығарылған аты-жөнді, телефон мен мекенжайды енгізіңіз.</p><div class="pair">
+{{field('recipient','Алушының аты-жөні','' if public_demo else u.name,'text','minlength=2 maxlength=80')}}
 {{field('phone','Телефон нөмірі','','tel','placeholder="+7 000 000 00 00" maxlength=24 minlength=10')}}</div>
 <h2>Жеткізу мекенжайы</h2><div class="pair">
 {{field('city','Қала немесе ауыл','','text','minlength=2 maxlength=80')}}{{field('street','Көше немесе шағын аудан','','text','minlength=2 maxlength=120')}}</div>
-<div class="pair">{{field('house','Үй','','text','maxlength=16')}}<label>Пәтер (міндетті емес)<input name="apartment" maxlength="16"></label>
-<label>Жеткізу уақыты<select name="slot" required><option value="">Таңдаңыз</option>{% for slot in ['09–13','13–17','17–21'] %}<option value="{{slot}}">{{slot}} сағ.</option>{% endfor %}</select></label></div>
-<label>Курьерге ескерту (міндетті емес)<textarea name="note" maxlength="240" rows="2" placeholder="Мысалы, кіреберіс нөмірі"></textarea></label>
+<div class="pair">{{field('house','Үй нөмірі','','text','maxlength=16')}}<label>Пәтер (міндетті емес)<input name="apartment" maxlength="16"></label>
+<label>Жеткізу уақыты<select name="slot" required><option value="">Таңдаңыз</option>{% for slot in ['09-13','13-17','17-21'] %}<option value="{{slot}}">{{slot|replace('-', '–')}} сағ.</option>{% endfor %}</select></label></div>
+<label>Курьерге ескерту (міндетті емес)<textarea name="note" maxlength="240" rows="2" placeholder="Мысалы, 2-кіреберіс, 3-қабат"></textarea></label>
 <input type="hidden" name="expected_total" value="{{total}}"><button>Мәліметтерді тексеру →</button></div>
-<div id="review" hidden><h2>Мәліметтерді растаңыз</h2><dl></dl><div class="pair"><button type="button" class="lite" id="changeOrder">Өзгерту</button><button>Тапсырысты растау</button></div></div></form>
+<div id="review" hidden><h2>Мәліметтерді растаңыз</h2><dl></dl><div class="pair"><button type="button" class="lite" id="changeOrder">Өзгерту</button><button>Оқу тапсырысын растау</button></div></div></form>
 <section class="panel receipt"><h2>Тапсырыс құрамы</h2>{% for c,p in cart %}<p>{{p.name}} × {{c.qty}}<br><b>{{p.price*c.qty}} ₸</b></p>{% endfor %}<hr><h2>Барлығы · {{total}} ₸</h2>
 <p>Оқу тапсырысы. Нақты төлем мен жеткізу жасалмайды. Тек ойдан шығарылған деректерді енгізіңіз.</p></section></div>
 {% elif page=='admin' %}
 {% if admin_profiles %}
 <section class="panel" aria-labelledby="admin-profiles-title">
 <h2 id="admin-profiles-title">Пайдаланушы профильдері</h2>
-<p>Мұнда тек демонстрациялық профильдер көрсетіледі.</p>
+{% if demo_catalog %}<p>Бұл бөлімдегі профильдер мен жеткізу деректері ойдан шығарылған.</p>{% endif %}
 <form class="line" action="/admin" method="get">
 <label for="admin-profile-select">Пайдаланушы<select id="admin-profile-select" name="profile_id" required>
 <option value="" disabled {% if not selected_profile %}selected{% endif %}>Профильді таңдаңыз</option>
@@ -105,7 +106,25 @@
 <dt>Аты</dt><dd>{{ selected_profile.name }}</dd>
 <dt>Логин</dt><dd>{{ selected_profile.login }}</dd>
 <dt>Рөлі</dt><dd>{{ role_labels.get(selected_profile.role, selected_profile.role) }}</dd>
-</dl>{% endif %}
+</dl>
+<h3>Пайдаланушының тапсырыстары</h3>
+{% for order in profile_orders|default([]) %}
+<div class="panel">
+<div class="line"><b>№ {{ order.id }} · {{ order.day }}</b><b>{{ order.total }} ₸</b></div>
+<p>{{ order['items'] }}</p>
+{% if order.delivery %}{% set address=order.delivery %}
+<details><summary>Алушы және жеткізу мәліметтері</summary>
+<dl>
+<dt>Алушы</dt><dd>{{ address.recipient }}</dd>
+<dt>Телефон</dt><dd>{{ address.phone }}</dd>
+<dt>Мекенжай</dt><dd>{{ address.city }}, {{ address.street }}, {{ address.house }}{% if address.apartment %}, {{ address.apartment }}-пәтер{% endif %}</dd>
+<dt>Жеткізу уақыты</dt><dd>{{ address.slot|replace('-', '–') }} сағ.</dd>
+{% if address.note %}<dt>Курьерге ескерту</dt><dd>{{ address.note }}</dd>{% endif %}
+</dl></details>
+{% else %}<p>Жеткізу деректері көрсетілмеген.</p>{% endif %}
+</div>
+{% else %}<p>Бұл пайдаланушыда әзірге тапсырыс жоқ.</p>{% endfor %}
+{% endif %}
 </section>
 {% endif %}
 {% for path,label,items in [('categories','Санаттар',cats),('products','Тауарлар',products)] %}<h2>{{label}}</h2>
@@ -114,4 +133,4 @@
 {% if path=='products' %}{{field('price','Бағасы',x.price,'number','min=1')}}{{field('description','Сипаттамасы',x.description)}}<select name="category_id" aria-label="Санат" required>{% for c in cats %}<option value="{{c.id}}" {{'selected' if x.category_id==c.id}}>{{c.name}}</option>{% endfor %}</select>{% endif %}
 {% if path=='products' and not cats %}<p>Алдымен санат қосыңыз.</p>{% else %}<button>{{'Сақтау' if x else 'Қосу'}}</button>{% endif %}{% if x %}{{delbtn(url)}}{% endif %}</form>{% endfor %}{% endfor %}
 {% endif %}{% endif %}
-</main><aside hidden role="alert"></aside><script src="/static/app.js?v=4"></script></html>
+</main><aside hidden role="alert"></aside><script src="/static/app.js?v=5"></script></html>

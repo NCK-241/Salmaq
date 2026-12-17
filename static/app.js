@@ -30,8 +30,16 @@ async function send(el){
       body:login?new URLSearchParams(data):JSON.stringify(Object.fromEntries(data))})
     if(res.ok){
       const msg={'/token':'Жүйеге кірдіңіз','/logout':'Жүйеден шықтыңыз','/api/register':'Тіркелгі ашылды. Жүйеге кіріңіз.','/api/orders':'Тапсырыс қабылданды'}
-      sessionStorage.setItem('notice',msg[url]||(method==='DELETE'||data.get('qty')==='0'?'Жазба жойылды':'Өзгерістер сақталды'))
-      location.assign(next||location.href);return
+      let destination=next||location.href
+      if(url==='/api/orders'){
+        const result=await res.json().catch(()=>null)
+        const orderId=Number(result?.order_id)
+        if(Number.isSafeInteger(orderId)&&orderId>0){
+          location.assign('/cart?order='+encodeURIComponent(orderId));return
+        }
+      }
+      sessionStorage.setItem('notice',el.dataset.success||msg[url]||(method==='DELETE'||data.get('qty')==='0'?'Жазба жойылды':'Өзгерістер сақталды'))
+      location.assign(destination);return
     }
     const {detail}=await res.json()
     if(res.status===401&&!login){sessionStorage.setItem('notice','Қайта кіріңіз');location.assign('/login');return}
@@ -144,7 +152,7 @@ if(delivery){
       }
       if(value){
         const dt=document.createElement('dt'),dd=document.createElement('dd')
-        dt.textContent=title;dd.textContent=value;list.append(dt,dd)
+        dt.textContent=title;dd.textContent=id==='slot'?value.replace('-', '–')+' сағ.':value;list.append(dt,dd)
       }
     }
     entry.hidden=true;review.hidden=false;review.querySelector('button').focus()

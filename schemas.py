@@ -71,9 +71,14 @@ class Delivery(Data):
     street: str = Field(min_length=2,max_length=120)
     house: str = Field(min_length=1,max_length=16)
     apartment: str = Field(default="",max_length=16)
-    slot: str = Field(pattern=r"^(09–13|13–17|17–21)$")
+    slot: str = Field(pattern=r"^(09-13|13-17|17-21)$")
     note: str = Field(default="",max_length=240)
     expected_total: int = Field(gt=0)
+
+    @field_validator("slot", mode="before")
+    @classmethod
+    def normalize_slot(cls,value):
+        return value.replace("–","-") if isinstance(value,str) else value
 
     @field_validator("phone")
     @classmethod
