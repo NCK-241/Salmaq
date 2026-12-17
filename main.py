@@ -9,7 +9,7 @@ from fastapi.openapi.docs import get_swagger_ui_html
 import swagger_ui
 swagger_ui_path=os.path.join(os.path.dirname(swagger_ui.__file__),"static")
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy import text
+from sqlalchemy import func, text
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -17,6 +17,7 @@ from time import time
 from threading import Lock
 from db import *
 from schemas import *
+from demo_catalog import bind_demo_catalog
 
 init()
 app = FastAPI(title="Salmaq", docs_url=None)
@@ -282,30 +283,51 @@ def checkout(data:Delivery,u=auth,s=db):
     save(s)
     return {"total":total}
 
+# The shared demo administrator can write only to a catalog sandbox.
+def catalog_admin(request: Request, u=Depends(optional), s=db):
+    if not u:
+        raise HTTPException(401, "Sign in")
+    admin(u)
+    if read_only_demo(u):
+        bind_demo_catalog(s, request.state.claims)
+    return u
+
+
+def cap_demo_catalog(s, u, model):
+    if read_only_demo(u):
+        conn = s.connection(bind_arguments={"mapper": model})
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        count = conn.execute(select(func.count()).select_from(model)).scalar_one()
+        if count >= 100:
+            raise HTTPException(409, "Demo catalog limit reached")
+
+
 @app.post("/api/categories")
-def category(data:CategoryData,s=db,u=Depends(admin)):
+def category(data:CategoryData,s=db,u=Depends(catalog_admin)):
+    cap_demo_catalog(s,u,Category)
     return write(s,Category(),data)
 
 @app.put("/api/categories/{pk}")
-def change_category(pk:int,data:CategoryData,s=db,u=Depends(admin)):
+def change_category(pk:int,data:CategoryData,s=db,u=Depends(catalog_admin)):
     return write(s,find(s,Category,pk),data)
 
 @app.post("/api/products")
-def product(data:ProductData,s=db,u=Depends(admin)):
+def product(data:ProductData,s=db,u=Depends(catalog_admin)):
+    cap_demo_catalog(s,u,Product)
     return write(s,Product(),data)
 
 @app.put("/api/products/{pk}")
-def change_product(pk:int,data:ProductData,s=db,u=Depends(admin)):
+def change_product(pk:int,data:ProductData,s=db,u=Depends(catalog_admin)):
     return write(s,find(s,Product,pk),data)
 
 @app.delete("/api/products/{pk}")
-def delete_product(pk:int,s=db,u=Depends(admin)):
+def delete_product(pk:int,s=db,u=Depends(catalog_admin)):
     s.delete(find(s,Product,pk))
     save(s)
     return {"ok":True}
 
 @app.delete("/api/categories/{pk}")
-def delete_category(pk:int,s=db,u=Depends(admin)):
+def delete_category(pk:int,s=db,u=Depends(catalog_admin)):
     s.delete(find(s,Category,pk))
     save(s)
     return {"ok":True}
@@ -317,7 +339,7 @@ pages={"":"Басты бет","login":"Кіру","register":"Тіркелу","da
 @app.get("/",include_in_schema=False)
 @app.get("/{page}",include_in_schema=False)
 def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=None,
-         q:str=Query("",max_length=55),cat:int=Query(0,ge=0),minimum:int=Query(0,ge=0),maximum:int=Query(10**9,ge=0),n:int=Query(1,ge=1),pid:int=0,
+         q:str=Query("",max_length=55),cat:int=Query(0,ge=0),minimum:int=Query(0,ge=0),maximum:int=Query(10**9,ge=0),n:int=Query(1,ge=1),pid:int=0,profile_id:int=Query(0,ge=0),
          u=Depends(optional),s=db):
     if page not in pages:
         raise HTTPException(404)
@@ -326,7 +348,24 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
     if page=="admin":
         admin(u)
     sample_mode = read_only_demo(u)
-    ctx=dict(page=page,title=pages[page],u=u,today=str(date.today()),error="",public_demo=sample_mode)
+    demo_catalog = bool(sample_mode and u.admin)
+    if demo_catalog and page in ("admin", "shop"):
+        bind_demo_catalog(s, request.state.claims)
+    ctx=dict(page=page,title=pages[page],u=u,today=str(date.today()),error="",
+             public_demo=sample_mode,demo_catalog=demo_catalog)
+    if page == "admin":
+        if os.getenv("SALMAQ_HOSTED") == "1":
+            profiles = [
+                {"id": 1, "name": "Айдана (үлгі)", "login": "aidana_example", "role": "Пайдаланушы"},
+                {"id": 2, "name": "Арман (үлгі)", "login": "arman_example", "role": "Пайдаланушы"},
+                {"id": 3, "name": "Әкімші (үлгі)", "login": "admin_example", "role": "Әкімші"},
+            ]
+        else:
+            rows = s.execute(select(User.id, User.name, User.login, User.admin).order_by(User.id))
+            profiles = [{"id": row.id, "name": row.name, "login": row.login,
+                         "role": "Әкімші" if row.admin else "Пайдаланушы"} for row in rows]
+        ctx.update(admin_profiles=profiles,
+                   selected_profile=next((p for p in profiles if p["id"] == profile_id), None))
     if page in ("dashboard","charts","history"):
         if start and end and start>end:
             ctx.update(error="Күндер реті қате",rows=[])

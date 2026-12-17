@@ -8,7 +8,7 @@
 {% macro field(key,label,val='',type='text',opts='') %}<label>{{label}}<input name="{{key}}" type="{{type}}" value="{{val}}" required {{opts|safe}}></label>{% endmacro %}
 {% macro delbtn(url) %}<button type="button" class="danger" data-url="{{url}}" data-method="DELETE">Жою</button>{% endmacro %}
 {% set params=request.query_params %}
-{% if public_demo %}<p class="panel" role="status">Demo: тек қарау режимі.</p>{% endif %}
+{% if demo_catalog %}<p class="panel" role="status">Демо: осы сеанста каталогқа тауарлар мен санаттар қосуға, оларды өзгертуге және жоюға болады. Сеанс аяқталғанда өзгерістер жойылады.</p>{% elif public_demo %}<p class="panel" role="status">Demo: тек қарау режимі.</p>{% endif %}
 {% if page=='failure' %}<section class="panel"><h1>{{error}}</h1><a href="/">Басты бетке оралу</a></section>
 {% elif page=='' %}
 <section class="hero"><div><b>ЖЕКЕ ДЕНСАУЛЫҚ КҮНДЕЛІГІ</b><h1>Өзгерісті күн сайын бақылаңыз</h1><p>Салмақты, қан қысымын және тамыр соғысын бір жерге жазып, өзгерістерді графиктен көріңіз.</p>
@@ -89,6 +89,25 @@
 <section class="panel receipt"><h2>Тапсырыс құрамы</h2>{% for c,p in cart %}<p>{{p.name}} × {{c.qty}}<br><b>{{p.price*c.qty}} ₸</b></p>{% endfor %}<hr><h2>Барлығы · {{total}} ₸</h2>
 <p>Оқу тапсырысы. Нақты төлем мен жеткізу жасалмайды. Тек ойдан шығарылған деректерді енгізіңіз.</p></section></div>
 {% elif page=='admin' %}
+{% if admin_profiles %}
+<section class="panel" aria-labelledby="admin-profiles-title">
+<h2 id="admin-profiles-title">Пайдаланушы профильдері</h2>
+<p>Мұнда тек демонстрациялық профильдер көрсетіледі.</p>
+<form class="line" action="/admin" method="get">
+<label for="admin-profile-select">Пайдаланушы<select id="admin-profile-select" name="profile_id" required>
+<option value="" disabled {% if not selected_profile %}selected{% endif %}>Профильді таңдаңыз</option>
+{% for profile in admin_profiles %}<option value="{{ profile.id }}" {% if selected_profile and profile.id == selected_profile.id %}selected{% endif %}>{{ profile.name }} ({{ profile.login }})</option>{% endfor %}
+</select></label>
+<button type="submit">Профильді көру</button>
+</form>
+{% if selected_profile %}{% set role_labels = {'admin':'Әкімші','user':'Пайдаланушы','customer':'Пайдаланушы','demo':'Демо пайдаланушы','viewer':'Қараушы'} %}
+<dl aria-label="Таңдалған профиль">
+<dt>Аты</dt><dd>{{ selected_profile.name }}</dd>
+<dt>Логин</dt><dd>{{ selected_profile.login }}</dd>
+<dt>Рөлі</dt><dd>{{ role_labels.get(selected_profile.role, selected_profile.role) }}</dd>
+</dl>{% endif %}
+</section>
+{% endif %}
 {% for path,label,items in [('categories','Санаттар',cats),('products','Тауарлар',products)] %}<h2>{{label}}</h2>
 {% for x in [none]+items %}{% set url='/api/'+path+('/'+x.id|string if x else '') %}
 <form class="line panel" data-method="{{'PUT' if x else 'POST'}}" data-url="{{url}}">{{field('name','Атауы',x.name)}}
