@@ -100,13 +100,28 @@ def optional(request: Request, token=Depends(oauth), s=db):
             if data["jti"] in revoked:
                 return None
         request.state.claims=data
-        return s.get(User,int(data["sub"]))
+        u = s.get(User,int(data["sub"]))
+        if read_only_demo(u) and not safe_demo_profile(u):
+            return None
+        return u
     except (jwt.InvalidTokenError,ValueError,TypeError):
         return None
 
-def current(u=Depends(optional)):
+def read_only_demo(u):
+    return u is not None and os.getenv("SALMAQ_HOSTED") == "1" and u.login in DEMO_PROFILES
+
+
+def safe_demo_profile(u):
+    return (u.name, u.age, u.height, u.admin) == (
+        DEMO_PROFILES.get(u.login), 26, 172, int(u.login == "admin")
+    )
+
+
+def current(request: Request, u=Depends(optional)):
     if not u:
         raise HTTPException(401,"Жүйеге кіріңіз")
+    if read_only_demo(u) and request.method not in {"GET", "HEAD"}:
+        raise HTTPException(403, "Public demo: read-only access")
     return u
 
 auth = Depends(current)
@@ -139,8 +154,10 @@ def register(data:Register,s=db):
 @app.post("/token")
 def login(response:Response, form=Depends(OAuth2PasswordRequestForm),s=db):
     u=s.scalar(select(User).where(User.login==form.username.strip().lower()))
-    if not u or public_demo_password(form.password) or "\x00" in form.password or len(form.password.encode())>72 or not bcrypt.verify(form.password,u.password):
+    if not u or (public_demo_password(form.password) and not read_only_demo(u)) or "\x00" in form.password or len(form.password.encode())>72 or not bcrypt.verify(form.password,u.password):
         raise HTTPException(401,"Логин немесе құпиясөз қате")
+    if read_only_demo(u) and not safe_demo_profile(u):
+        raise HTTPException(401, "Public demo is unavailable")
     expiry=datetime.now(timezone.utc)+timedelta(hours=2)
     token=jwt.encode({"sub":str(u.id),"exp":expiry,"jti":secrets.token_hex(16)},key,algorithm="HS256")
     response.set_cookie("salmaq_session",token,httponly=True,secure=bool(os.getenv("RENDER_EXTERNAL_HOSTNAME")),samesite="strict",max_age=7200)
@@ -167,6 +184,14 @@ def readings(s,u,start=None,end=None):
     q=select(Reading).where(Reading.user_id==u.id)
     if start and end and start>end:
         raise HTTPException(422,"Күндер реті қате")
+    if read_only_demo(u):
+        if u.login != "demo":
+            return []
+        samples = [Reading(id=-i-1, day=str(date.today()-timedelta(days=24-2*i)),
+                           weight=w,height=172,high=118+i%5,low=76+i%3,pulse=72-i%7)
+                   for i,w in enumerate(DEMO_WEIGHTS)]
+        return [r for r in reversed(samples)
+                if (not start or str(start)<=r.day) and (not end or r.day<=str(end))]
     if start:
         q=q.where(Reading.day>=str(start))
     if end:
@@ -235,6 +260,8 @@ def cart(pid:int,data:Quantity,u=auth,s=db):
     return data
 
 def basket(s,u):
+    if read_only_demo(u):
+        return []
     return s.execute(select(Cart,Product).join(Product).where(Cart.user_id==u.id)).all()
 
 @app.post("/api/orders",status_code=201)
@@ -298,13 +325,16 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
         return RedirectResponse("/login")
     if page=="admin":
         admin(u)
-    ctx=dict(page=page,title=pages[page],u=u,today=str(date.today()),error="")
+    sample_mode = read_only_demo(u)
+    ctx=dict(page=page,title=pages[page],u=u,today=str(date.today()),error="",public_demo=sample_mode)
     if page in ("dashboard","charts","history"):
         if start and end and start>end:
             ctx.update(error="Күндер реті қате",rows=[])
         else:
             ctx["rows"]=readings(s,u,start,end)
     if page=="measure":
+        if sample_mode:
+            return RedirectResponse("/history")
         ctx["row"]=owned(s,u,rid) if rid else None
     if page in ("shop","admin"):
         if minimum>maximum:
@@ -316,7 +346,7 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
         ctx.update(cats=s.scalars(select(Category)).all(),products=products if page=="admin"
                    else result[(n-1)*4:n*4],n=n,more=len(result)>4*n,
                    item=find(s,Product,pid) if pid else None)
-        if pid and u:
+        if pid and u and not sample_mode:
             current_item=s.get(Cart,(u.id,pid))
             ctx["quantity"]=current_item.qty if current_item else 1
     if page in ("cart","checkout"):
@@ -324,5 +354,5 @@ def view(request:Request,page:str="",rid:int=0,start:Day|None=None,end:Day|None=
         if page=="checkout" and not rows:
             return RedirectResponse("/cart")
         ctx.update(cart=rows,total=sum(c.qty*p.price for c,p in rows),
-            orders=s.scalars(select(Order).where(Order.user_id==u.id).order_by(Order.id.desc())).all())
+            orders=[] if sample_mode else s.scalars(select(Order).where(Order.user_id==u.id).order_by(Order.id.desc())).all())
     return templates.TemplateResponse(request,"page.html",ctx)

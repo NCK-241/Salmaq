@@ -7,6 +7,9 @@ from passlib.hash import bcrypt
 
 LOCAL_DEMO_PASSWORD = "Salmaq23!"
 
+DEMO_PROFILES = {'demo': 'Айдана', 'admin': 'Әкімші'}
+DEMO_WEIGHTS = (69,68.7,68.9,68.4,68.1,68.5,68.2,67.9,68.2,67.8,67.6,67.8,67.4)
+
 engine = create_engine(os.getenv("DATABASE_URL","sqlite:///salmaq.db"),
                        connect_args={"check_same_thread": False})
 Base = declarative_base()
@@ -84,13 +87,13 @@ def init():
     with Session.begin() as s:
         if any(s.scalar(select(t).limit(1)) is not None for t in Base.metadata.sorted_tables):
             return
-        for login,name in [('demo','Айдана'),('admin','Әкімші')]:
+        for login,name in DEMO_PROFILES.items():
             u = User(login=login, name=name, age=26, height=172,
                      password=bcrypt.hash(LOCAL_DEMO_PASSWORD),admin=int(login=='admin'))
             s.add(u)
             s.flush()
             if not u.admin:
-                for i,w in enumerate([69,68.7,68.9,68.4,68.1,68.5,68.2,67.9,68.2,67.8,67.6,67.8,67.4]):
+                for i,w in enumerate(DEMO_WEIGHTS):
                     s.add(Reading(user_id=u.id, day=str(date.today()-timedelta(days=24-2*i)),
                                   weight=w,height=172,high=118+i%5,low=76+i%3,pulse=72-i%7))
         for name,products in [('Таразы',['Электронды таразы','Механикалық таразы']),

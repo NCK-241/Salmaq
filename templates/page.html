@@ -8,6 +8,7 @@
 {% macro field(key,label,val='',type='text',opts='') %}<label>{{label}}<input name="{{key}}" type="{{type}}" value="{{val}}" required {{opts|safe}}></label>{% endmacro %}
 {% macro delbtn(url) %}<button type="button" class="danger" data-url="{{url}}" data-method="DELETE">Жою</button>{% endmacro %}
 {% set params=request.query_params %}
+{% if public_demo %}<p class="panel" role="status">Demo: тек қарау режимі.</p>{% endif %}
 {% if page=='failure' %}<section class="panel"><h1>{{error}}</h1><a href="/">Басты бетке оралу</a></section>
 {% elif page=='' %}
 <section class="hero"><div><b>ЖЕКЕ ДЕНСАУЛЫҚ КҮНДЕЛІГІ</b><h1>Өзгерісті күн сайын бақылаңыз</h1><p>Салмақты, қан қысымын және тамыр соғысын бір жерге жазып, өзгерістерді графиктен көріңіз.</p>
@@ -33,7 +34,7 @@
 <small>Логин: demo немесе admin · Құпиясөз: Salmaq23!</small></section>{% endif %}</form>
 {% else %}
 <div class="line heading"><h1>{{'Сәлем, '+u.name+'!' if page=='dashboard' else title}}</h1>
-{% if rows is defined %}<a class="btn" href="/measure">＋ Өлшем қосу</a>{% endif %}</div>
+{% if rows is defined and not public_demo %}<a class="btn" href="/measure">＋ Өлшем қосу</a>{% endif %}</div>
 {% if page in ['history','charts'] %}<form class="line panel" id="dates"><label>Басталуы<input name="start" type="date" value="{{params.get('start','')}}"></label><label>Аяқталуы<input type="date" name="end" value="{{params.get('end','')}}"></label><button>Сүзу</button><a href="/{{page}}">Тазарту</a></form>{{error}}{% endif %}
 {% if rows is defined %}
 {% if not rows %}<section class="panel">{% if not error %}Өлшем табылмады. Күнді тексеріңіз немесе өлшем қосыңыз.{% endif %}</section>
@@ -50,7 +51,7 @@
 <div class="line readout"><output id="value" aria-live="polite"></output><a href="/history{{'?' + request.url.query if request.url.query else ''}}">Тарихты ашу →</a></div></section>
 {% else %}
 <div class="panel scroll"><table><thead><tr>{% for t in ['Күні','Салмақ, кг','ДСИ','Қысым, мм сын. бағ.','Тамыр соғысы, рет/мин','Әрекет'] %}<th>{{t}}</th>{% endfor %}</tr></thead>
-{% for x in rows %}<tr><td>{{x.day}}</td><td>{{x.weight}}</td><td>{{x.bmi}}</td><td>{{x.high}}/{{x.low}}</td><td>{{x.pulse}}</td><td><a href="/measure?rid={{x.id}}">Өзгерту</a> {{delbtn('/api/readings/'+x.id|string)}}</td></tr>{% endfor %}</table></div>
+{% for x in rows %}<tr><td>{{x.day}}</td><td>{{x.weight}}</td><td>{{x.bmi}}</td><td>{{x.high}}/{{x.low}}</td><td>{{x.pulse}}</td><td>{% if not public_demo %}<a href="/measure?rid={{x.id}}">Өзгерту</a> {{delbtn('/api/readings/'+x.id|string)}}{% endif %}</td></tr>{% endfor %}</table></div>
 {% endif %}{% endif %}
 <p>График өлшемдердің өзгерісін көрсетеді. Сызықтың төмендеуі денсаулықтың нашарлағанын білдірмейді. ДСИ — ересектерге арналған анықтамалық көрсеткіш. Ол бұлшықет пен май үлесін ажыратпайды және диагноз қоюға арналмаған.</p>
 {% elif page=='shop' %}
@@ -61,7 +62,7 @@
 {% elif p.category_id==3 %}<g transform="rotate(14 120 75)"><rect x="95" y="5" width="50" height="139" rx="18" fill="{{'#63a792' if 'Спорт' in p.name else '#a49fc8'}}"/><rect x="78" y="33" width="84" height="85" rx="24" fill="#605d85"/><rect x="82" y="36" width="76" height="77" rx="21" fill="#1c273e"/><path d="M90 73h14l7-18 9 33 6-15h21" stroke="#faa7a8" fill="none" stroke-width="3"/><text x="120" y="102" text-anchor="middle" fill="white">72</text></g>
 {% else %}<path d="M60 47h120v80H60z M60 47l30-24h60l30 24M120 47v80" fill="white" stroke="#397b96" stroke-width="4"/>{% endif %}</svg></div>{% endmacro %}
 <p>Оқу дүкені · Мекенжайды енгізіп, тапсырыс беруді сынап көріңіз. Төлем мен жеткізу жасалмайды.</p>
-{% if item %}<a href="/shop">← Каталогқа оралу</a><section class="panel product">{{illustration(item)}}<div><h2>{{item.name}}</h2><p>{{item.description}}</p><h2>{{item.price}} ₸</h2>{% if u %}<form class="line" data-method="PUT" data-url="/api/cart/{{item.id}}" data-next="/cart">{{field('qty','Себеттегі саны',quantity,'number','min=1 max=99')}}<button>Себетке сақтау</button></form>{% else %}<a class="btn" href="/login">Кіру</a>{% endif %}</div></section>
+{% if item %}<a href="/shop">← Каталогқа оралу</a><section class="panel product">{{illustration(item)}}<div><h2>{{item.name}}</h2><p>{{item.description}}</p><h2>{{item.price}} ₸</h2>{% if u and not public_demo %}<form class="line" data-method="PUT" data-url="/api/cart/{{item.id}}" data-next="/cart">{{field('qty','Себеттегі саны',quantity,'number','min=1 max=99')}}<button>Себетке сақтау</button></form>{% elif not u %}<a class="btn" href="/login">Кіру</a>{% endif %}</div></section>
 {% else %}
 <form class="line panel" id="filter"><input maxlength="55" aria-label="Атауы" placeholder="Атауы" name="q" value="{{params.get('q','')}}"><select name="cat"><option value="0">Барлық санат</option>{% for c in cats %}<option value="{{c.id}}" {{'selected' if params.get('cat')==c.id|string}}>{{c.name}}</option>{% endfor %}</select>
 {% for k,l in [('minimum','Ең төмен баға'),('maximum','Ең жоғары баға')] %}<input type="number" min="0" name="{{k}}" placeholder="{{l}}" value="{{params.get(k,'')}}">{% endfor %}<button>Іздеу</button><a href="/shop">Тазарту</a></form><p role="alert">{{error}}</p>
