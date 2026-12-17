@@ -116,10 +116,17 @@ def admin(u=auth):
         raise HTTPException(403,"Әкімші құқығы қажет")
     return u
 
+def public_demo_password(password):
+    # This password is published in the source and cannot protect hosted data.
+    return os.getenv("SALMAQ_HOSTED") == "1" and password == LOCAL_DEMO_PASSWORD
+
+
 @app.post("/api/register",status_code=201)
 def register(data:Register,s=db):
     if not data.name.strip() or not data.password.strip():
         raise HTTPException(422,"Бос жолға рұқсат жоқ")
+    if public_demo_password(data.password):
+        raise HTTPException(422, "Choose a password other than the public demo password")
     if len(data.password.encode())>72:
         raise HTTPException(422,"Құпиясөз 72 байттан аспауы керек")
     if s.scalar(select(User.id).where(User.login==data.login.lower())):
@@ -132,7 +139,7 @@ def register(data:Register,s=db):
 @app.post("/token")
 def login(response:Response, form=Depends(OAuth2PasswordRequestForm),s=db):
     u=s.scalar(select(User).where(User.login==form.username.strip().lower()))
-    if not u or "\x00" in form.password or len(form.password.encode())>72 or not bcrypt.verify(form.password,u.password):
+    if not u or public_demo_password(form.password) or "\x00" in form.password or len(form.password.encode())>72 or not bcrypt.verify(form.password,u.password):
         raise HTTPException(401,"Логин немесе құпиясөз қате")
     expiry=datetime.now(timezone.utc)+timedelta(hours=2)
     token=jwt.encode({"sub":str(u.id),"exp":expiry,"jti":secrets.token_hex(16)},key,algorithm="HS256")

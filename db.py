@@ -5,6 +5,8 @@ from sqlalchemy import (JSON, create_engine, event, Column, Integer, String,
 from sqlalchemy.orm import declarative_base, sessionmaker
 from passlib.hash import bcrypt
 
+LOCAL_DEMO_PASSWORD = "Salmaq23!"
+
 engine = create_engine(os.getenv("DATABASE_URL","sqlite:///salmaq.db"),
                        connect_args={"check_same_thread": False})
 Base = declarative_base()
@@ -84,7 +86,7 @@ def init():
             return
         for login,name in [('demo','Айдана'),('admin','Әкімші')]:
             u = User(login=login, name=name, age=26, height=172,
-                     password=bcrypt.hash('Salmaq23!'),admin=int(login=='admin'))
+                     password=bcrypt.hash(LOCAL_DEMO_PASSWORD),admin=int(login=='admin'))
             s.add(u)
             s.flush()
             if not u.admin:
