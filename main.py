@@ -23,8 +23,11 @@ app = FastAPI(title="Salmaq", docs_url=None)
 app.mount("/static", StaticFiles(directory="static"))
 app.mount("/swagger", StaticFiles(directory=swagger_ui_path))
 templates = Jinja2Templates(directory="templates")
-app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
-key = secrets.token_hex(32)
+allowed_hosts = ["127.0.0.1", "localhost", "testserver"]
+if os.getenv("RENDER_EXTERNAL_HOSTNAME"):
+    allowed_hosts.append(os.environ["RENDER_EXTERNAL_HOSTNAME"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+key = os.environ.get("SALMAQ_JWT_SECRET") or secrets.token_hex(32)
 revoked = {}
 guard = Lock()
 
@@ -67,7 +70,9 @@ async def privacy(request: Request, call_next):
     if request.method != "GET" and request.headers.get("sec-fetch-site") == "cross-site":
         return Response(status_code=403)
     origin=request.headers.get("origin")
-    if request.method!="GET" and origin and origin!=str(request.base_url).rstrip("/"):
+    expected_origin = ("https://" + os.environ["RENDER_EXTERNAL_HOSTNAME"]
+                       if os.getenv("RENDER_EXTERNAL_HOSTNAME") else str(request.base_url).rstrip("/"))
+    if request.method!="GET" and origin and origin!=expected_origin:
         return failure(request,403,"Сұранысқа рұқсат жоқ")
     response = await call_next(request)
     response.headers["Cache-Control"]="no-store"
@@ -131,7 +136,7 @@ def login(response:Response, form=Depends(OAuth2PasswordRequestForm),s=db):
         raise HTTPException(401,"Логин немесе құпиясөз қате")
     expiry=datetime.now(timezone.utc)+timedelta(hours=2)
     token=jwt.encode({"sub":str(u.id),"exp":expiry,"jti":secrets.token_hex(16)},key,algorithm="HS256")
-    response.set_cookie("salmaq_session",token,httponly=True,samesite="strict",max_age=7200)
+    response.set_cookie("salmaq_session",token,httponly=True,secure=bool(os.getenv("RENDER_EXTERNAL_HOSTNAME")),samesite="strict",max_age=7200)
     return {"access_token":token,"token_type":"bearer"}
 
 @app.post("/logout")
